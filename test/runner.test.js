@@ -756,7 +756,7 @@ test('runner: opencode CLI run succeeds, logs output, parses session and stores 
     ]);
     assert.equal(
       fs.readFileSync(cwdFile, 'utf8').trim().toLowerCase(),
-      path.resolve(s.root).toLowerCase(),
+      fs.realpathSync(s.root).toLowerCase(),
     );
 
     const log = fs.readFileSync(summary.logPath, 'utf8');
