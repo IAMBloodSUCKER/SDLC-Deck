@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
+  <title>SDLC Deck</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">◆</span>
+      <span class="brand-name">SDLC Deck</span>
+    </div>
+    <div class="header-controls">
+      <label class="control-label" for="root-select">Проект</label>
+      <select id="root-select" class="select" aria-label="Проект"></select>
+      <input id="search-input" class="input search-input" type="search" placeholder="Поиск по задачам" aria-label="Поиск по задачам" autocomplete="off">
+      <span id="live-indicator" class="live-indicator" title="Обновление в реальном времени">● Live</span>
+    </div>
+    <div class="header-actions">
+      <button id="refresh-btn" class="btn" type="button">Обновить</button>
+      <button id="guide-btn" class="btn" type="button">Как это работает</button>
+      <button id="settings-btn" class="btn" type="button">Настройки</button>
+      <button id="new-task-btn" class="btn btn-primary" type="button">Новая задача</button>
+    </div>
+  </header>
+
+  <div id="banner" class="banner hidden" role="status">
+    <span id="banner-text" class="banner-text"></span>
+    <div class="banner-actions">
+      <button id="banner-setup-btn" class="btn btn-primary" type="button">Настроить</button>
+      <button id="banner-guide-btn" class="btn" type="button">Как это работает</button>
+    </div>
+  </div>
+
+  <main class="board" id="board">
+    <section class="column" data-stage="brief">
+      <div class="column-head">
+        <h2>Бриф</h2>
+        <span class="count" data-count="brief">0</span>
+      </div>
+      <div class="cards" data-cards="brief"></div>
+    </section>
+    <section class="column" data-stage="plan">
+      <div class="column-head">
+        <h2>План</h2>
+        <span class="count" data-count="plan">0</span>
+      </div>
+      <div class="cards" data-cards="plan"></div>
+    </section>
+    <section class="column" data-stage="plan-review">
+      <div class="column-head">
+        <h2>Ревью плана</h2>
+        <span class="count" data-count="plan-review">0</span>
+      </div>
+      <div class="cards" data-cards="plan-review"></div>
+    </section>
+    <section class="column" data-stage="code">
+      <div class="column-head">
+        <h2>Код</h2>
+        <span class="count" data-count="code">0</span>
+      </div>
+      <div class="cards" data-cards="code"></div>
+    </section>
+    <section class="column" data-stage="code-review">
+      <div class="column-head">
+        <h2>Ревью кода</h2>
+        <span class="count" data-count="code-review">0</span>
+      </div>
+      <div class="cards" data-cards="code-review"></div>
+    </section>
+    <section class="column" data-stage="map">
+      <div class="column-head">
+        <h2>Карта</h2>
+        <span class="count" data-count="map">0</span>
+      </div>
+      <div class="cards" data-cards="map"></div>
+    </section>
+    <section class="column" data-stage="final">
+      <div class="column-head">
+        <h2>Финал</h2>
+        <span class="count" data-count="final">0</span>
+      </div>
+      <div class="cards" data-cards="final"></div>
+    </section>
+    <section class="column" data-stage="mr">
+      <div class="column-head">
+        <h2>MR</h2>
+        <span class="count" data-count="mr">0</span>
+      </div>
+      <div class="cards" data-cards="mr"></div>
+    </section>
+  </main>
+
+  <div id="modal-root"></div>
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="guide.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

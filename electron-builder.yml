@@ -1,0 +1,29 @@
+appId: com.sdlcdeck.app
+productName: SDLC Deck
+directories:
+  output: dist
+files:
+  - main/**
+  - renderer/**
+  - prompts/**
+  - templates/**
+  - package.json
+asar: true
+asarUnpack:
+  - main/drivers/**
+win:
+  target:
+    - portable
+    - nsis
+portable:
+  artifactName: sdlc-deck-${version}-portable.exe
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+linux:
+  target:
+    - AppImage
+mac:
+  target:
+    - dmg

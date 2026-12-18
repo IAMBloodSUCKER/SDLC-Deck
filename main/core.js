@@ -1,0 +1,1028 @@
+'use strict';
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const childProcess = require('child_process');
+
+const { AppError } = require('./errors');
+const {
+  DEFAULT_CONFIG,
+  clone,
+  loadConfig,
+  saveConfig,
+  needsSetup,
+} = require('./config');
+const {
+  validateTicketId,
+  buildTicket,
+  listTickets: scanTickets,
+  findTicketRoot,
+  readArtifact,
+  getTemplatesInfo,
+  artifactPathFor,
+  ARTIFACT_WHITELIST,
+} = require('./scanner');
+const {
+  MAX_PROMPT_BYTES,
+  detectDir,
+  listPromptFiles,
+  resolvePromptsDir,
+  buildPrompt,
+} = require('./prompt');
+const { getStage, STAGE_IDS } = require('./status');
+const { appendEvent, getOverrides, getHistory: readHistory } = require('./history');
+const { createSessionsStore } = require('./sessions');
+const { createStateStore } = require('./state');
+const { createRunner } = require('./runner');
+const zedModule = require('./runners/zed');
+const opencodeModule = require('./runners/opencode');
+const clipboardModule = require('./runners/clipboard');
+const { createJiraClient } = require('./jira');
+
+const OVERRIDE_STATUSES = ['not_started', 'ready', 'done', 'returned', 'blocked'];
+const MAX_NOTE_LENGTH = 500;
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function createCore(options = {}) {
+  const opts = isPlainObject(options) ? options : {};
+  const deps = isPlainObject(opts.deps) ? opts.deps : {};
+
+  const rawConfigPath = typeof opts.configPath === 'string' ? opts.configPath.trim() : '';
+  const configPath = rawConfigPath ? path.resolve(rawConfigPath) : '';
+
+  let dataDir;
+  if (typeof opts.dataDir === 'string' && opts.dataDir.trim()) {
+    dataDir = path.resolve(opts.dataDir.trim());
+  } else if (configPath) {
+    dataDir = path.dirname(configPath);
+  } else {
+    dataDir = path.join(os.tmpdir(), 'sdlc-deck');
+  }
+
+  const tmpDir = typeof opts.tmpDir === 'string' && opts.tmpDir.trim()
+    ? path.resolve(opts.tmpDir.trim())
+    : path.join(dataDir, 'tmp');
+
+  const rawSearchDirs = Array.isArray(opts.searchDirs) ? opts.searchDirs : [];
+  const searchDirs = [];
+  for (const dir of rawSearchDirs) {
+    if (typeof dir !== 'string' || !dir.trim()) continue;
+    const resolved = path.resolve(dir.trim());
+    if (!searchDirs.includes(resolved)) searchDirs.push(resolved);
+  }
+
+  const env = opts.env && typeof opts.env === 'object' ? opts.env : process.env;
+  const platform = typeof opts.platform === 'string' ? opts.platform : process.platform;
+  const watch = opts.watch === true;
+
+  const eventsFile = path.join(dataDir, 'events.jsonl');
+  const sessionsFile = path.join(dataDir, 'sessions.json');
+  const stateFile = path.join(dataDir, 'state.json');
+  const logsDir = path.join(dataDir, 'logs');
+
+  const sessions = createSessionsStore(sessionsFile);
+  const state = createStateStore(stateFile);
+
+  const selectDirectoryFn = typeof opts.selectDirectory === 'function'
+    ? opts.selectDirectory
+    : (typeof deps.selectDirectory === 'function' ? deps.selectDirectory : null);
+
+  // ---------------------------------------------------------------------------
+  // Event bus
+  // ---------------------------------------------------------------------------
+  const listeners = new Set();
+
+  function onEvent(fn) {
+    if (typeof fn !== 'function') return () => {};
+    listeners.add(fn);
+    return () => {
+      listeners.delete(fn);
+    };
+  }
+
+  function emitEvent(type, payload) {
+    const base = payload && typeof payload === 'object' ? payload : {};
+    const envelope = { ...base, type };
+    for (const fn of Array.from(listeners)) {
+      try {
+        fn(envelope);
+      } catch {
+        // Listener failures must not break core operations.
+      }
+    }
+    return envelope;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Config
+  // ---------------------------------------------------------------------------
+  let config = loadConfig({ configPath });
+
+  function getConfig() {
+    return clone(config);
+  }
+
+  function configuredRoots() {
+    const roots = Array.isArray(config.roots) ? config.roots : [];
+    const out = [];
+    for (const root of roots) {
+      if (typeof root !== 'string' || !root.trim()) continue;
+      const resolved = path.resolve(root.trim());
+      if (!out.includes(resolved)) out.push(resolved);
+    }
+    return out;
+  }
+
+  function findExec(command) {
+    const fn = typeof deps.findExecutable === 'function'
+      ? deps.findExecutable
+      : opencodeModule.findExecutable;
+    try {
+      const found = fn(command, { env, platform });
+      return typeof found === 'string' && found ? found : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Agents
+  // ---------------------------------------------------------------------------
+  function computeAgentsStatus() {
+    const zedCfg = isPlainObject(config.zed) ? config.zed : {};
+    const ocCfg = isPlainObject(config.opencode) ? config.opencode : {};
+    const zedCommand = typeof zedCfg.command === 'string' && zedCfg.command.trim()
+      ? zedCfg.command.trim()
+      : 'zed';
+    const opencodeCommand = typeof ocCfg.command === 'string' && ocCfg.command.trim()
+      ? ocCfg.command.trim()
+      : 'opencode';
+    const zedFound = findExec(zedCommand);
+    const opencodeFound = findExec(opencodeCommand);
+    return {
+      zed: {
+        command: zedCommand,
+        found: Boolean(zedFound),
+        path: zedFound || null,
+        message: zedFound ? 'Найден' : 'Zed не найден. Укажите путь в настройках.',
+        version: null,
+      },
+      opencode: {
+        command: opencodeCommand,
+        found: Boolean(opencodeFound),
+        path: opencodeFound || null,
+        mode: ocCfg.mode === 'server' ? 'server' : 'cli',
+        message: opencodeFound ? 'Найден' : 'OpenCode не найден, укажите путь в настройках.',
+        version: null,
+      },
+      checkedAt: new Date().toISOString(),
+    };
+  }
+
+  let agentsCache = computeAgentsStatus();
+
+  function agentsStatus() {
+    return clone(agentsCache);
+  }
+
+  function probeVersion(spawnFn, exePath) {
+    return new Promise((resolve) => {
+      let child;
+      try {
+        child = spawnFn(exePath, ['--version'], {
+          shell: false,
+          windowsHide: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+      } catch {
+        resolve(null);
+        return;
+      }
+      if (!child || typeof child.on !== 'function') {
+        resolve(null);
+        return;
+      }
+      let out = '';
+      let settled = false;
+      let timer = null;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        resolve(value);
+      };
+      const collect = (chunk) => {
+        if (out.length < 400) out += String(chunk);
+      };
+      if (child.stdout && typeof child.stdout.on === 'function') child.stdout.on('data', collect);
+      if (child.stderr && typeof child.stderr.on === 'function') child.stderr.on('data', collect);
+      child.on('error', () => finish(null));
+      child.on('close', () => {
+        const text = out.trim().slice(0, 200);
+        finish(text || null);
+      });
+      timer = setTimeout(() => {
+        try {
+          child.kill();
+        } catch {
+          // ignore
+        }
+        finish(null);
+      }, 1500);
+      if (timer && typeof timer.unref === 'function') timer.unref();
+    });
+  }
+
+  async function agentsCheck() {
+    const spawnFn = typeof deps.spawn === 'function' ? deps.spawn : childProcess.spawn;
+    const base = computeAgentsStatus();
+    const zedVersion = base.zed.found && base.zed.path
+      ? await probeVersion(spawnFn, base.zed.path)
+      : null;
+    const opencodeVersion = base.opencode.found && base.opencode.path
+      ? await probeVersion(spawnFn, base.opencode.path)
+      : null;
+    agentsCache = {
+      zed: { ...base.zed, version: zedVersion },
+      opencode: { ...base.opencode, version: opencodeVersion },
+      checkedAt: new Date().toISOString(),
+    };
+    emitEvent('agent-status', clone(agentsCache));
+    return clone(agentsCache);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Runner
+  // ---------------------------------------------------------------------------
+  const runner = createRunner({
+    getConfig: () => config,
+    resolveRoot: (id) => findTicketRoot(configuredRoots(), id),
+    getPaths,
+    sessions,
+    spawn: deps.spawn,
+    findExecutable: typeof deps.findExecutable === 'function'
+      ? deps.findExecutable
+      : opencodeModule.findExecutable,
+    platform,
+    env,
+    now: deps.now,
+    random: deps.random,
+    isCalibrated: () => state.getZedCalibration().confirmed === true,
+    deliverZed: typeof deps.deliverZed === 'function' ? deps.deliverZed : zedModule.deliverZed,
+    journal: (event) => {
+      try {
+        appendEvent(eventsFile, event);
+      } catch {
+        // Journal failures must not break runs.
+      }
+    },
+    emit: (type, payload) => emitEvent(type, payload),
+    clipboard: (typeof deps.clipboard === 'function'
+      || (deps.clipboard && typeof deps.clipboard.writeClipboard === 'function'))
+      ? deps.clipboard
+      : undefined,
+    runDriver: deps.runDriver,
+    scriptPath: deps.scriptPath,
+  });
+
+  // ---------------------------------------------------------------------------
+  // Paths
+  // ---------------------------------------------------------------------------
+  function getPaths() {
+    const promptsDir = resolvePromptsDir({
+      promptsDir: config.promptsDir,
+      searchDirs,
+    }) || null;
+    const cfgTemplates = typeof config.templatesDir === 'string' && config.templatesDir.trim()
+      ? path.resolve(config.templatesDir.trim())
+      : null;
+    const templatesDir = cfgTemplates || detectDir('templates', searchDirs) || null;
+    return {
+      configPath,
+      dataDir,
+      eventsFile,
+      sessionsFile,
+      stateFile,
+      logsDir,
+      tmpDir,
+      searchDirs: searchDirs.slice(),
+      promptsDir,
+      templatesDir,
+      templates: getTemplatesInfo(templatesDir),
+      needsSetup: needsSetup(config, {
+        promptsDir: promptsDir || null,
+        templatesDir: templatesDir || null,
+      }),
+    };
+  }
+
+  function setConfig(raw) {
+    const candidate = isPlainObject(raw) && isPlainObject(raw.config) ? raw.config : raw;
+    if (!isPlainObject(candidate)) {
+      throw new AppError('invalid_args', 'Некорректные аргументы.');
+    }
+    const saved = saveConfig({ configPath, config: candidate });
+    config = clone(saved);
+    agentsCache = computeAgentsStatus();
+    emitEvent('agent-status', clone(agentsCache));
+    restartWatchers();
+    return clone(config);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Jira
+  // ---------------------------------------------------------------------------
+  function jiraClient() {
+    return createJiraClient({
+      config,
+      env,
+      fetch: typeof deps.fetch === 'function' ? deps.fetch : globalThis.fetch,
+    });
+  }
+
+  function jiraStatus() {
+    return jiraClient().status();
+  }
+
+  async function jiraIssues() {
+    const client = jiraClient();
+    return client.getBoardIssues();
+  }
+
+  async function jiraIssue(key) {
+    const client = jiraClient();
+    return client.getIssue(key);
+  }
+
+  async function jiraTransitions(key) {
+    const client = jiraClient();
+    return client.getTransitions(key);
+  }
+
+  async function jiraTransition(args = {}) {
+    const a = isPlainObject(args) ? args : {};
+    const client = jiraClient();
+    const key = a.key;
+    let transitionId = a.transitionId;
+    if ((transitionId === undefined || transitionId === null || transitionId === '')
+      && a.stage !== undefined && a.stage !== null && a.stage !== '') {
+      const trs = await client.getTransitions(key);
+      const match = client.findTransitionForStage(a.stage, trs);
+      if (!match) {
+        throw new AppError(
+          'jira_transition_not_found',
+          'Jira недоступна: переход для этапа не найден в statusMap.',
+        );
+      }
+      transitionId = match.id;
+    }
+    if (transitionId === undefined || transitionId === null || transitionId === '') {
+      throw new AppError('invalid_args', 'Не указан переход или этап.');
+    }
+    const result = await client.transitionIssue({ key, transitionId });
+    return { ok: true, key, transitionId, result };
+  }
+
+  async function jiraComment(args = {}) {
+    const a = isPlainObject(args) ? args : {};
+    const client = jiraClient();
+    return client.addComment({ key: a.key, text: a.text });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Tickets
+  // ---------------------------------------------------------------------------
+  function resolveRootArg(rootArg) {
+    const roots = configuredRoots();
+    if (!roots.length) {
+      throw new AppError('root_not_allowed', 'Корни проектов не настроены.');
+    }
+    if (rootArg !== undefined && rootArg !== null && rootArg !== '') {
+      if (typeof rootArg !== 'string' || !rootArg.trim()) {
+        throw new AppError('root_not_allowed', 'Папка проекта не входит в настроенные корни.');
+      }
+      const resolved = path.resolve(rootArg.trim());
+      const matches = roots.some((root) => root === resolved
+        || (platform === 'win32' && root.toLowerCase() === resolved.toLowerCase()));
+      if (!matches) {
+        throw new AppError('root_not_allowed', 'Папка проекта не входит в настроенные корни.');
+      }
+      return resolved;
+    }
+    for (const root of roots) {
+      try {
+        if (fs.statSync(root).isDirectory()) return root;
+      } catch {
+        // continue
+      }
+    }
+    return roots[0];
+  }
+
+  function listTickets(args = {}) {
+    const a = isPlainObject(args) ? args : {};
+    const root = resolveRootArg(a.root);
+    return scanTickets(root, {
+      activeStage: (id) => runner.activeStageForTicket(id),
+    });
+  }
+
+  function validateTemplateName(args) {
+    if (args.template === undefined || args.template === null || args.template === '') {
+      return 'brief.md';
+    }
+    if (typeof args.template !== 'string') {
+      throw new AppError('invalid_args', 'Некорректное имя шаблона.');
+    }
+    const raw = args.template.trim();
+    if (!raw
+      || raw === '.'
+      || raw === '..'
+      || raw.includes('/')
+      || raw.includes('\\')
+      || raw.includes('\0')
+      || raw.startsWith('.')
+      || path.basename(raw) !== raw) {
+      throw new AppError('invalid_args', 'Некорректное имя шаблона.');
+    }
+    return raw;
+  }
+
+  function createTicket(args = {}) {
+    const a = isPlainObject(args) ? args : {};
+    const id = a.id;
+    validateTicketId(id);
+    const root = resolveRootArg(a.root);
+    const templateName = validateTemplateName(a);
+    const taskDir = path.join(root, 'task', id);
+    let exists = false;
+    try {
+      exists = fs.statSync(taskDir).isDirectory();
+    } catch {
+      exists = false;
+    }
+    if (exists) {
+      throw new AppError('conflict', `Задача ${id} уже существует.`);
+    }
+    fs.mkdirSync(taskDir, { recursive: true });
+
+    const cfgTemplates = typeof config.templatesDir === 'string' && config.templatesDir.trim()
+      ? path.resolve(config.templatesDir.trim())
+      : (detectDir('templates', searchDirs) || '');
+    const templatePath = cfgTemplates ? path.join(cfgTemplates, templateName) : '';
+    const targetBrief = path.join(taskDir, 'brief.md');
+    if (templatePath) {
+      try {
+        if (fs.statSync(templatePath).isFile() && !fs.existsSync(targetBrief)) {
+          const templateText = fs.readFileSync(templatePath, 'utf8');
+          fs.writeFileSync(targetBrief, templateText.split('<TICKET>').join(id), 'utf8');
+        }
+      } catch {
+        // Missing or unreadable template still leaves the task directory created.
+      }
+    }
+
+    const ticket = buildTicket(root, id, {
+      activeStage: runner.activeStageForTicket(id),
+    });
+    emitEvent('ticket-changed', { id, currentStage: ticket.currentStage });
+    emitEvent('history-changed', { id });
+    restartWatchers();
+    return ticket;
+  }
+
+  function getTicket(args = {}) {
+    const a = isPlainObject(args) ? args : {};
+    const id = a.id;
+    validateTicketId(id);
+    const root = findTicketRoot(configuredRoots(), id);
+    if (!root) {
+      throw new AppError('ticket_not_found', `Задача ${id} не найдена в настроенных корнях.`);
+    }
+    const ticket = buildTicket(root, id, {
+      activeStage: runner.activeStageForTicket(id),
+    });
+    const overrides = getOverrides(eventsFile);
+    const ticketOverrides = overrides && isPlainObject(overrides[id]) ? overrides[id] : {};
+    return { ...ticket, overrides: ticketOverrides };
+  }
+
+  function getArtifact(args = {}) {
+    const a = isPlainObject(args) ? args : {};
+    const id = a.id;
+    validateTicketId(id);
+    const root = findTicketRoot(configuredRoots(), id);
+    if (!root) {
+      throw new AppError('ticket_not_found', `Задача ${id} не найдена в настроенных корнях.`);
+    }
+    return readArtifact(root, id, a.name);
+  }
+
+  async function getHistory(args = {}) {
+    const a = isPlainObject(args) ? args : {};
+    const id = a.id;
+    validateTicketId(id);
+    const root = findTicketRoot(configuredRoots(), id);
+    if (!root) {
+      throw new AppError('ticket_not_found', `Задача ${id} не найдена в настроенных корнях.`);
+    }
+    return readHistory({
+      eventsFile,
+      root,
+      ticket: id,
+      spawn: typeof deps.spawn === 'function' ? deps.spawn : undefined,
+    });
+  }
+
+  function override(args = {}) {
+    const a = isPlainObject(args) ? args : {};
+    const id = a.id;
+    validateTicketId(id);
+    const stageInfo = typeof a.stage === 'string' ? getStage(a.stage) : null;
+    if (!stageInfo || !STAGE_IDS.includes(stageInfo.id)) {
+      throw new AppError('invalid_stage', 'Неизвестный этап.');
+    }
+    if (!OVERRIDE_STATUSES.includes(a.status)) {
+      throw new AppError('invalid_override', 'Недопустимый статус переопределения.');
+    }
+    let note = a.note;
+    if (note === undefined || note === null) note = '';
+    if (typeof note !== 'string') {
+      throw new AppError('invalid_note', 'Заметка должна быть строкой.');
+    }
+    note = note.trim();
+    if (note.length > MAX_NOTE_LENGTH) {
+      throw new AppError('invalid_note', 'Заметка не должна превышать 500 символов.');
+    }
+    const ev = appendEvent(eventsFile, {
+      type: 'override',
+      ticket: id,
+      stage: stageInfo.id,
+      status: a.status,
+      note,
+    });
+    emitEvent('history-changed', { id });
+    return ev;
+  }
+
+  function promptBuild(args = {}) {
+    const a = isPlainObject(args) ? args : {};
+    const id = a.id;
+    validateTicketId(id);
+    const stageInfo = typeof a.stage === 'string' ? getStage(a.stage) : null;
+    if (!stageInfo || !STAGE_IDS.includes(stageInfo.id)) {
+      throw new AppError('invalid_stage', 'Неизвестный этап.');
+    }
+    const root = findTicketRoot(configuredRoots(), id);
+    if (!root) {
+      throw new AppError('ticket_not_found', `Задача ${id} не найдена в настроенных корнях.`);
+    }
+    if (stageInfo.manual) {
+      throw new AppError('manual_stage', 'Этот этап выполняется вручную, промт не требуется.');
+    }
+    let runnerName = a.runner;
+    if (runnerName === undefined || runnerName === null || runnerName === '') {
+      runnerName = config.stageRunner[stageInfo.id];
+    }
+    if (runnerName !== 'zed' && runnerName !== 'opencode') {
+      throw new AppError(
+        'invalid_runner',
+        'Агент не выбран или указан недопустимый агент. Доступны Zed и OpenCode.',
+      );
+    }
+    const built = buildPrompt({
+      ticketId: id,
+      stage: stageInfo.id,
+      root,
+      promptsDir: config.promptsDir,
+      promptFiles: config.promptFiles,
+      searchDirs,
+      tmpDir,
+    });
+    return { ...built, runner: runnerName };
+  }
+
+  async function startRun(args) {
+    return runner.startRun(args);
+  }
+
+  async function stopRun(runId) {
+    return runner.stopRun(runId);
+  }
+
+  function getRun(runId) {
+    const res = runner.getRun(runId);
+    if (res === null || res === undefined) {
+      throw new AppError('run_not_found', 'Запуск не найден или уже завершён.');
+    }
+    return res;
+  }
+
+  function activeRuns() {
+    return runner.activeRuns();
+  }
+
+  async function stopAll() {
+    return runner.stopAll();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Clipboard / dialog / path checks / Zed helpers
+  // ---------------------------------------------------------------------------
+  async function writeClipboard(text) {
+    if (typeof text !== 'string') {
+      throw new AppError('invalid_args', 'Текст должен быть строкой.');
+    }
+    if (Buffer.byteLength(text, 'utf8') > MAX_PROMPT_BYTES) {
+      throw new AppError('prompt_too_large', 'Промт превышает допустимый размер 2 МБ.');
+    }
+    const fn = typeof deps.writeClipboard === 'function'
+      ? deps.writeClipboard
+      : clipboardModule.writeClipboard;
+    try {
+      const res = await fn(text, {
+        platform,
+        spawnFn: typeof deps.spawn === 'function' ? deps.spawn : undefined,
+      });
+      if (res && res.ok === true) return { ok: true };
+      return {
+        ok: false,
+        error: res && typeof res.error === 'string' && res.error ? res.error : 'clipboard_failed',
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err && err.message ? err.message : String(err),
+      };
+    }
+  }
+
+  async function selectDirectory(optsArg = {}) {
+    const a = isPlainObject(optsArg) ? optsArg : {};
+    const fn = typeof a.selectDirectory === 'function'
+      ? a.selectDirectory
+      : selectDirectoryFn;
+    if (typeof fn !== 'function') {
+      throw new AppError('dialog_unavailable', 'Диалог выбора папки недоступен.');
+    }
+    const result = await fn(a);
+    return typeof result === 'string' && result ? result : null;
+  }
+
+  function pathsCheck(args = {}) {
+    const a = isPlainObject(args) ? args : {};
+    const targetPath = a.path;
+    if (typeof targetPath !== 'string' || !targetPath.trim()) {
+      throw new AppError('invalid_args', 'Некорректный путь.');
+    }
+    let kindRaw = a.kind;
+    if (kindRaw === undefined || kindRaw === null) kindRaw = '';
+    if (typeof kindRaw !== 'string') {
+      throw new AppError('invalid_args', 'Неизвестный тип проверки пути.');
+    }
+    const kind = kindRaw.trim();
+    const resolved = path.resolve(targetPath.trim());
+    let exists = false;
+    let isDirectory = false;
+    try {
+      const st = fs.statSync(resolved);
+      exists = true;
+      isDirectory = st.isDirectory();
+    } catch {
+      exists = false;
+      isDirectory = false;
+    }
+    let taskDirExists = false;
+    try {
+      taskDirExists = fs.statSync(path.join(resolved, 'task')).isDirectory();
+    } catch {
+      taskDirExists = false;
+    }
+    const base = {
+      path: resolved,
+      exists,
+      isDirectory,
+      taskDirExists,
+    };
+    if (!kind) return base;
+    if (kind === 'prompts') {
+      return { ...base, prompts: listPromptFiles(resolved) };
+    }
+    if (kind === 'templates') {
+      return { ...base, ...getTemplatesInfo(resolved) };
+    }
+    throw new AppError('invalid_args', 'Неизвестный тип проверки пути.');
+  }
+
+  function openInZed(args = {}) {
+    const a = isPlainObject(args) ? args : {};
+    const id = a.id;
+    validateTicketId(id);
+    const root = findTicketRoot(configuredRoots(), id);
+    if (!root) {
+      throw new AppError('ticket_not_found', `Задача ${id} не найдена в настроенных корнях.`);
+    }
+    const hasFile = a.file !== undefined && a.file !== null && a.file !== '';
+    const target = hasFile
+      ? artifactPathFor(root, id, a.file)
+      : path.join(root, 'task', id);
+    const zedCfg = isPlainObject(config.zed) ? config.zed : DEFAULT_CONFIG.zed;
+    const command = typeof zedCfg.command === 'string' && zedCfg.command.trim()
+      ? zedCfg.command.trim()
+      : 'zed';
+    const resolved = findExec(command);
+    if (!resolved) {
+      throw new AppError('zed_not_found', 'Zed не найден. Укажите путь в настройках.');
+    }
+    let spawnArgs;
+    if (hasFile) {
+      spawnArgs = [target];
+    } else {
+      const template = Array.isArray(zedCfg.openArgs) ? zedCfg.openArgs : ['-n', '{codeRoot}'];
+      const built = zedModule.buildOpenArgs(template, {
+        codeRoot: root,
+        ticket: id,
+        taskDir: path.join(root, 'task', id),
+        promptPath: '',
+      });
+      spawnArgs = Array.isArray(built) ? built : [root];
+    }
+    const spawnFn = typeof deps.spawn === 'function' ? deps.spawn : childProcess.spawn;
+    let child;
+    try {
+      child = spawnFn(resolved, spawnArgs, {
+        shell: false,
+        windowsHide: true,
+        stdio: 'ignore',
+      });
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        throw new AppError('zed_not_found', 'Zed не найден. Укажите путь в настройках.');
+      }
+      throw new AppError(
+        'spawn_failed',
+        `Не удалось открыть Zed: ${err && err.message ? err.message : String(err)}`,
+      );
+    }
+    if (child && typeof child.unref === 'function') {
+      try {
+        child.unref();
+      } catch {
+        // ignore
+      }
+    }
+    if (child && typeof child.on === 'function') {
+      try {
+        child.on('error', () => {});
+      } catch {
+        // ignore
+      }
+    }
+    return { ok: true, path: target };
+  }
+
+  async function testZedDelivery() {
+    const cfgClone = clone(config);
+    const zedCfg = isPlainObject(cfgClone.zed) ? cfgClone.zed : clone(DEFAULT_CONFIG.zed);
+    const command = typeof zedCfg.command === 'string' && zedCfg.command.trim()
+      ? zedCfg.command.trim()
+      : 'zed';
+    const resolved = findExec(command);
+    if (resolved) zedCfg.command = resolved;
+    zedCfg.autoSubmit = true;
+    cfgClone.zed = zedCfg;
+    const deliverFn = typeof deps.deliverZed === 'function'
+      ? deps.deliverZed
+      : zedModule.deliverZed;
+    const roots = configuredRoots();
+    const result = await deliverFn({
+      promptText: 'SDLC Deck: проверка доставки промта в Zed.',
+      config: cfgClone,
+      codeRoot: roots[0] || process.cwd(),
+      ticket: 'TEST',
+      taskDir: '',
+      promptPath: '',
+      deps: {
+        spawn: typeof deps.spawn === 'function' ? deps.spawn : childProcess.spawn,
+        clipboard: deps.clipboard,
+        runDriver: deps.runDriver,
+        isCalibrated: () => true,
+        platform,
+        scriptPath: deps.scriptPath,
+      },
+    });
+    state.setZedCalibration({
+      lastResult: result,
+      ts: new Date().toISOString(),
+    });
+    return { result, calibration: state.getZedCalibration() };
+  }
+
+  function confirmCalibration(value) {
+    const confirmed = value === true
+      || (isPlainObject(value) && value.confirmed === true);
+    state.setZedCalibration({
+      confirmed: confirmed === true,
+      ts: new Date().toISOString(),
+    });
+    return state.getZedCalibration();
+  }
+
+  function getCalibration() {
+    return state.getZedCalibration();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Watchers (chokidar, lazily required)
+  // ---------------------------------------------------------------------------
+  let watchers = [];
+  const watchTimers = new Map();
+  let watchChain = Promise.resolve();
+  let watchersStopped = false;
+
+  function handleWatchEvent(watchedRoot, taskPath, filePath) {
+    if (!watchersStopped) {
+      // continue
+    }
+    let rel;
+    try {
+      rel = path.relative(taskPath, filePath);
+    } catch {
+      return;
+    }
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return;
+    const segments = rel.split(path.sep);
+    if (segments.length !== 2) return;
+    const ticket = segments[0];
+    const file = segments[1];
+    try {
+      validateTicketId(ticket);
+    } catch {
+      return;
+    }
+    if (!ARTIFACT_WHITELIST.includes(file)) return;
+    const key = `${ticket}|${file}`;
+    if (watchTimers.has(key)) clearTimeout(watchTimers.get(key));
+    const timer = setTimeout(() => {
+      watchTimers.delete(key);
+      let root = null;
+      try {
+        root = findTicketRoot(configuredRoots(), ticket) || watchedRoot;
+      } catch {
+        root = watchedRoot;
+      }
+      if (!root) return;
+      let currentStage = null;
+      try {
+        const t = buildTicket(root, ticket, {
+          activeStage: runner.activeStageForTicket(ticket),
+        });
+        currentStage = t.currentStage;
+      } catch {
+        currentStage = null;
+      }
+      emitEvent('artifact-changed', { id: ticket, file });
+      emitEvent('ticket-changed', { id: ticket, currentStage });
+      emitEvent('history-changed', { id: ticket });
+    }, 120);
+    watchTimers.set(key, timer);
+  }
+
+  async function stopWatchers() {
+    for (const timer of watchTimers.values()) clearTimeout(timer);
+    watchTimers.clear();
+    const list = watchers;
+    watchers = [];
+    await Promise.all(list.map(async (watcher) => {
+      try {
+        await watcher.close();
+      } catch {
+        // ignore
+      }
+    }));
+  }
+
+  async function startWatchers() {
+    if (!watch) return;
+    await stopWatchers();
+    if (watchersStopped) return;
+    let chokidar;
+    try {
+      // eslint-disable-next-line global-require
+      chokidar = require('chokidar');
+    } catch {
+      return;
+    }
+    if (!chokidar || typeof chokidar.watch !== 'function') return;
+    const roots = configuredRoots();
+    for (const root of roots) {
+      const taskPath = path.join(root, 'task');
+      let isDir = false;
+      try {
+        isDir = fs.statSync(taskPath).isDirectory();
+      } catch {
+        isDir = false;
+      }
+      if (!isDir) continue;
+      let watcher;
+      try {
+        watcher = chokidar.watch(taskPath, {
+          ignoreInitial: true,
+          depth: 4,
+          awaitWriteFinish: {
+            stabilityThreshold: 150,
+            pollInterval: 50,
+          },
+        });
+      } catch {
+        continue;
+      }
+      const onChange = (filePath) => handleWatchEvent(root, taskPath, filePath);
+      try {
+        watcher.on('add', onChange);
+        watcher.on('change', onChange);
+        watcher.on('unlink', onChange);
+        watcher.on('error', () => {});
+      } catch {
+        // ignore
+      }
+      watchers.push(watcher);
+    }
+  }
+
+  function restartWatchers() {
+    if (!watch) return;
+    watchChain = watchChain.then(() => startWatchers()).catch(() => {});
+  }
+
+  async function shutdown() {
+    watchersStopped = true;
+    try {
+      await watchChain.catch(() => {});
+    } catch {
+      // ignore
+    }
+    await stopWatchers();
+    await runner.stopAll();
+    return { ok: true };
+  }
+
+  if (watch) {
+    restartWatchers();
+  }
+
+  return {
+    onEvent,
+    configPath,
+    dataDir,
+    eventsFile,
+    sessionsFile,
+    stateFile,
+    logsDir,
+    tmpDir,
+    runner,
+    state,
+    sessions,
+    configuredRoots,
+    getConfig,
+    setConfig,
+    getPaths,
+    agentsStatus,
+    agentsCheck,
+    jiraStatus,
+    jiraIssues,
+    jiraIssue,
+    jiraTransitions,
+    jiraTransition,
+    jiraComment,
+    listTickets,
+    createTicket,
+    getTicket,
+    getArtifact,
+    getHistory,
+    override,
+    promptBuild,
+    startRun,
+    stopRun,
+    getRun,
+    activeRuns,
+    stopAll,
+    writeClipboard,
+    selectDirectory,
+    pathsCheck,
+    openInZed,
+    testZedDelivery,
+    confirmCalibration,
+    getCalibration,
+    startWatchers,
+    stopWatchers,
+    restartWatchers,
+    shutdown,
+  };
+}
+
+module.exports = { createCore };

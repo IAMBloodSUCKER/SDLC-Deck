@@ -1,0 +1,21 @@
+{
+  "name": "sdlc-deck",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SDLC Deck — кросс-платформенная панель оркестрации SDLC-задач (Zed + OpenCode)",
+  "main": "main/main.js",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "dist": "electron-builder --publish never",
+    "dist:win": "electron-builder --win --publish never"
+  },
+  "dependencies": {
+    "chokidar": "^3.6.0"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  }
+}

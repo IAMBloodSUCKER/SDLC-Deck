@@ -1,0 +1,64 @@
+{
+  "roots": [],
+  "promptsDir": "",
+  "templatesDir": "",
+  "stageRunner": {
+    "brief": "none",
+    "plan": "zed",
+    "plan-review": "opencode",
+    "code": "zed",
+    "code-review": "opencode",
+    "map": "zed",
+    "final": "opencode",
+    "mr": "none"
+  },
+  "promptFiles": {},
+  "confirmRun": true,
+  "zed": {
+    "command": "zed",
+    "openArgs": ["-n", "{codeRoot}"],
+    "autoSubmit": true,
+    "newWindow": true,
+    "focusWindow": true,
+    "stepDelayMs": 150,
+    "focusDelayMs": 600,
+    "timeoutSec": 30,
+    "keySequence": [
+      {"action": "keys", "keys": ["ctrl+shift+i"]},
+      {"action": "newThread", "keys": ["ctrl+n"]},
+      {"action": "pasteClipboard"},
+      {"action": "keys", "keys": ["enter"]}
+    ],
+    "platformDrivers": {
+      "win32": "powershell",
+      "darwin": "osascript",
+      "linux": "xdotool"
+    }
+  },
+  "opencode": {
+    "mode": "cli",
+    "command": "opencode",
+    "argsTemplate": ["run", "--file", "{promptPath}"],
+    "cwd": "{codeRoot}",
+    "newSessionArgs": [],
+    "timeoutSec": 1800,
+    "env": {},
+    "server": {
+      "host": "127.0.0.1",
+      "port": 4096,
+      "startArgs": [],
+      "sessionCreate": {},
+      "sessionSend": {}
+    }
+  },
+  "jira": {
+    "enabled": false,
+    "boardId": "",
+    "projectKey": "",
+    "autoTransition": false,
+    "statusMap": {}
+  },
+  "ui": {
+    "theme": "auto"
+  }
+}
