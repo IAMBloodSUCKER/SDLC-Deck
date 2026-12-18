@@ -43,7 +43,7 @@ SDLC Deck — кросс-платформенное десктоп-прилож�
 
 Вверху README есть кнопка **DOWNLOAD** — она всегда ведёт на вкладку последнего релиза на GitHub Releases: https://github.com/IAMBloodSUCKER/SDLC-Deck/releases/latest. Откройте её и скачайте файл для своей ОС:
 
-- Windows: портативный `sdlc-deck-1.0.0-portable.exe` (установка не требуется) или установщик NSIS;
+- Windows: портативный `sdlc-deck-1.0.1-portable.exe` (установка не требуется) или установщик NSIS;
 - Linux: `AppImage`;
 - macOS: `dmg`.
 

@@ -16,7 +16,7 @@ function read(rel) {
 test('package.json has expected metadata, scripts and dependencies', () => {
   const pkg = JSON.parse(read('package.json'));
   assert.equal(pkg.name, 'sdlc-deck');
-  assert.equal(pkg.version, '1.0.0');
+  assert.equal(pkg.version, '1.0.1');
   assert.equal(pkg.private, true);
   assert.equal(pkg.main, 'main/main.js');
   assert.equal(pkg.license, 'MIT');
