@@ -128,6 +128,21 @@ app.whenReady().then(() => {
     return null;
   };
 
+  const selectFiles = async ({ title } = {}) => {
+    const options = {
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Markdown', extensions: ['md'] }],
+      title: typeof title === 'string' && title ? title : 'Выберите файлы шаблонов',
+    };
+    const result = mainWindow && !mainWindow.isDestroyed()
+      ? await dialog.showOpenDialog(mainWindow, options)
+      : await dialog.showOpenDialog(options);
+    if (result && !result.canceled && Array.isArray(result.filePaths)) {
+      return result.filePaths.filter((p) => typeof p === 'string' && p);
+    }
+    return [];
+  };
+
   core = createCore({
     configPath,
     dataDir,
@@ -135,7 +150,11 @@ app.whenReady().then(() => {
     searchDirs,
     watch: true,
     selectDirectory,
+    selectFiles,
     openPath: (target) => shell.openPath(target),
+    revealPath: (target) => {
+      shell.showItemInFolder(target);
+    },
   });
 
   installCsp();

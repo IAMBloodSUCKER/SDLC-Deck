@@ -148,6 +148,12 @@ function createCore(options = {}) {
   const openPathFn = typeof opts.openPath === 'function'
     ? opts.openPath
     : (typeof deps.openPath === 'function' ? deps.openPath : null);
+  const revealPathFn = typeof opts.revealPath === 'function'
+    ? opts.revealPath
+    : (typeof deps.revealPath === 'function' ? deps.revealPath : null);
+  const selectFilesFn = typeof opts.selectFiles === 'function'
+    ? opts.selectFiles
+    : (typeof deps.selectFiles === 'function' ? deps.selectFiles : null);
 
   // ---------------------------------------------------------------------------
   // Event bus
@@ -198,7 +204,7 @@ function createCore(options = {}) {
   function findExec(command) {
     const fn = typeof deps.findExecutable === 'function'
       ? deps.findExecutable
-      : opencodeModule.findExecutable;
+      : opencodeModule.resolveOpenCodeExecutable;
     try {
       const found = fn(command, { env, platform });
       return typeof found === 'string' && found ? found : null;
@@ -324,7 +330,7 @@ function createCore(options = {}) {
     spawn: deps.spawn,
     findExecutable: typeof deps.findExecutable === 'function'
       ? deps.findExecutable
-      : opencodeModule.findExecutable,
+      : opencodeModule.resolveOpenCodeExecutable,
     platform,
     env,
     now: deps.now,
@@ -503,6 +509,84 @@ function createCore(options = {}) {
     return roots[0];
   }
 
+  function projectBranch(args = {}) {
+    const a = isPlainObject(args) ? args : {};
+    const roots = configuredRoots();
+    if (!roots.length) return { branch: null, detached: false, root: null };
+    let root;
+    try {
+      root = resolveRootArg(a.root);
+    } catch (err) {
+      if (err instanceof AppError && err.code === 'root_not_allowed') {
+        return { branch: null, detached: false, root: null };
+      }
+      throw err;
+    }
+    const spawnFn = typeof deps.spawn === 'function' ? deps.spawn : childProcess.spawn;
+    return new Promise((resolve) => {
+      let settled = false;
+      let out = '';
+      let timer = null;
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        resolve(result);
+      };
+      let child;
+      try {
+        child = spawnFn('git', ['-C', root, '--no-pager', 'rev-parse', '--abbrev-ref', 'HEAD'], {
+          shell: false,
+          windowsHide: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+      } catch {
+        finish({ branch: null, detached: false, root });
+        return;
+      }
+      if (!child || typeof child.on !== 'function') {
+        finish({ branch: null, detached: false, root });
+        return;
+      }
+      timer = setTimeout(() => {
+        try {
+          if (typeof child.kill === 'function') child.kill();
+        } catch {
+          // ignore
+        }
+        finish({ branch: null, detached: false, root });
+      }, 3000);
+      if (typeof timer.unref === 'function') timer.unref();
+      if (child.stdout && typeof child.stdout.on === 'function') {
+        child.stdout.on('data', (chunk) => {
+          if (out.length < 4096) out += String(chunk);
+        });
+      }
+      if (child.stderr && typeof child.stderr.on === 'function') {
+        child.stderr.on('data', () => {});
+      }
+      child.on('error', () => {
+        finish({ branch: null, detached: false, root });
+      });
+      child.on('close', (code) => {
+        if (code !== 0) {
+          finish({ branch: null, detached: false, root });
+          return;
+        }
+        const branch = String(out).trim().split(/\r?\n/)[0].trim();
+        if (!branch) {
+          finish({ branch: null, detached: false, root });
+          return;
+        }
+        if (branch === 'HEAD') {
+          finish({ branch: null, detached: true, root });
+          return;
+        }
+        finish({ branch, detached: false, root });
+      });
+    });
+  }
+
   function listTickets(args = {}) {
     const a = isPlainObject(args) ? args : {};
     const root = resolveRootArg(a.root);
@@ -530,6 +614,170 @@ function createCore(options = {}) {
       throw new AppError('invalid_args', 'Некорректное имя шаблона.');
     }
     return raw;
+  }
+
+  function resolveTemplateName(raw) {
+    if (raw === undefined || raw === null || raw === '') return 'brief.md';
+    return validateTemplateName({ template: raw });
+  }
+
+  function templateDirOrThrow() {
+    const templatesDir = effectiveTemplatesDir();
+    if (!templatesDir) {
+      throw new AppError('template_not_found', 'Папка шаблонов не найдена.');
+    }
+    return templatesDir;
+  }
+
+  function readTemplate(args = {}) {
+    const a = isPlainObject(args) ? args : {};
+    const rawName = a.name !== undefined ? a.name : a.template;
+    const name = resolveTemplateName(rawName);
+    const templatesDir = templateDirOrThrow();
+    const filePath = path.join(templatesDir, name);
+    let st;
+    try {
+      st = fs.statSync(filePath);
+    } catch {
+      st = null;
+    }
+    if (!st || !st.isFile()) {
+      throw new AppError('template_not_found', `Шаблон ${name} не найден.`);
+    }
+    let content;
+    try {
+      content = fs.readFileSync(filePath, 'utf8');
+    } catch {
+      throw new AppError('template_not_found', `Не удалось прочитать шаблон ${name}.`);
+    }
+    const size = Buffer.byteLength(content, 'utf8');
+    if (size > MAX_PROMPT_BYTES) {
+      throw new AppError('template_too_large', 'Шаблон превышает допустимый размер 2 МБ.');
+    }
+    return {
+      name,
+      path: filePath,
+      dir: templatesDir,
+      content,
+      size,
+      mtime: typeof st.mtimeMs === 'number' ? st.mtimeMs : null,
+    };
+  }
+
+  function revealTemplate(args = {}) {
+    const a = isPlainObject(args) ? args : {};
+    const rawName = a.name !== undefined ? a.name : a.template;
+    const hasName = rawName !== undefined && rawName !== null && rawName !== '';
+    const templatesDir = templateDirOrThrow();
+    let target;
+    let name = null;
+    if (hasName) {
+      name = resolveTemplateName(rawName);
+      target = path.join(templatesDir, name);
+      let st;
+      try {
+        st = fs.statSync(target);
+      } catch {
+        st = null;
+      }
+      if (!st || !st.isFile()) {
+        throw new AppError('template_not_found', `Шаблон ${name} не найден.`);
+      }
+    } else {
+      if (!isDirectory(templatesDir)) {
+        throw new AppError('path_not_found', 'Папка шаблонов не найдена.');
+      }
+      target = templatesDir;
+    }
+    const fn = typeof a.revealPath === 'function' ? a.revealPath : revealPathFn;
+    if (typeof fn !== 'function') {
+      throw new AppError('open_unavailable', 'Показ расположения файла недоступен.');
+    }
+    try {
+      fn(target);
+    } catch (err) {
+      throw new AppError(
+        'open_failed',
+        `Не удалось показать расположение: ${err && err.message ? err.message : String(err)}`,
+      );
+    }
+    return { ok: true, path: target, dir: templatesDir, name };
+  }
+
+  function importTemplate(args = {}) {
+    const a = isPlainObject(args) ? args : {};
+    const sourceRaw = a.sourcePath;
+    if (typeof sourceRaw !== 'string' || !sourceRaw.trim()) {
+      throw new AppError('invalid_args', 'Не указан файл шаблона.');
+    }
+    const sourcePath = path.resolve(sourceRaw.trim());
+    let st;
+    try {
+      st = fs.statSync(sourcePath);
+    } catch {
+      st = null;
+    }
+    if (!st || !st.isFile()) {
+      throw new AppError('path_not_found', 'Файл шаблона не найден.');
+    }
+    const base = path.basename(sourcePath);
+    if (
+      !base
+      || base.startsWith('.')
+      || base.includes('\0')
+      || /[\\/]/.test(base)
+      || base.length <= 3
+      || path.extname(base).toLowerCase() !== '.md'
+    ) {
+      throw new AppError('invalid_args', 'Шаблон должен быть markdown-файлом (.md).');
+    }
+    let text;
+    try {
+      text = fs.readFileSync(sourcePath, 'utf8');
+    } catch {
+      throw new AppError('path_not_found', 'Не удалось прочитать файл шаблона.');
+    }
+    if (Buffer.byteLength(text, 'utf8') > MAX_PROMPT_BYTES) {
+      throw new AppError('template_too_large', 'Шаблон превышает допустимый размер 2 МБ.');
+    }
+    const templatesDir = effectiveTemplatesDir() || userTemplatesDir;
+    try {
+      fs.mkdirSync(templatesDir, { recursive: true });
+    } catch {
+      throw new AppError('write_failed', 'Не удалось создать папку шаблонов.');
+    }
+    const dest = path.join(templatesDir, base);
+    if (path.resolve(sourcePath) !== path.resolve(dest) && fs.existsSync(dest)) {
+      throw new AppError('conflict', `Шаблон с именем ${base} уже существует.`);
+    }
+    try {
+      fs.writeFileSync(dest, text, 'utf8');
+    } catch {
+      throw new AppError('write_failed', `Не удалось сохранить шаблон ${base}.`);
+    }
+    return {
+      ok: true,
+      name: base,
+      path: dest,
+      dir: templatesDir,
+      templates: getTemplatesInfo(templatesDir).templates,
+    };
+  }
+
+  async function selectFiles(optsArg = {}) {
+    const a = isPlainObject(optsArg) ? optsArg : {};
+    const fn = typeof a.selectFiles === 'function' ? a.selectFiles : selectFilesFn;
+    if (typeof fn !== 'function') {
+      throw new AppError('dialog_unavailable', 'Диалог выбора файлов недоступен.');
+    }
+    const result = await fn(a);
+    if (typeof result === 'string' && result) return [result];
+    if (!Array.isArray(result)) return [];
+    const out = [];
+    for (const item of result) {
+      if (typeof item === 'string' && item) out.push(item);
+    }
+    return out;
   }
 
   function createTicket(args = {}) {
@@ -1144,6 +1392,11 @@ function createCore(options = {}) {
     stopAll,
     writeClipboard,
     selectDirectory,
+    selectFiles,
+    projectBranch,
+    readTemplate,
+    revealTemplate,
+    importTemplate,
     openFolder,
     pathsCheck,
     openInZed,

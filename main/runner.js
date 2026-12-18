@@ -61,7 +61,7 @@ function createRunner(deps = {}) {
   const spawnFn = typeof d.spawn === 'function' ? d.spawn : childProcess.spawn;
   const findExec = typeof d.findExecutable === 'function'
     ? d.findExecutable
-    : opencodeModule.findExecutable;
+    : opencodeModule.resolveOpenCodeExecutable;
   const platform = typeof d.platform === 'string' ? d.platform : process.platform;
   const env = d.env && typeof d.env === 'object' ? d.env : process.env;
   const nowFn = typeof d.now === 'function' ? d.now : Date.now;

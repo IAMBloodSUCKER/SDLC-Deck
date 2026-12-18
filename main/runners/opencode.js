@@ -56,10 +56,10 @@ function commandCandidatesInDir(dir, command, platform, env) {
   if (/\.[A-Za-z0-9]+$/.test(baseName)) return [base];
   const exts = parsePathExt(env);
   const candidates = [];
-  // Try exact name first (a file without extension can still be executable via shebang),
-  // then PATHEXT variants in order.
-  candidates.push(base);
+  // Try PATHEXT variants first (e.g. zed.exe) so Windows picks the real
+  // executable over extension-less shebang shims, then the exact name.
   for (const ext of exts) candidates.push(base + ext.toLowerCase());
+  candidates.push(base);
   return candidates;
 }
 
@@ -89,6 +89,65 @@ function findExecutable(command, { env = process.env, platform = process.platfor
     }
   }
   return null;
+}
+
+const OPENCODE_COMMAND_RE = /^opencode(-cli)?(\.(exe|cmd|bat))?$/i;
+
+function findOpenCodeCli(command, { env = {}, platform = process.platform } = {}) {
+  const cleaned = stripQuotes(command);
+  if (!cleaned || cleaned.includes('\0')) return null;
+  if (cleaned.includes('/') || cleaned.includes('\\') || /^[A-Za-z]:/.test(cleaned)) return null;
+  const plat = platform || process.platform;
+  if (!OPENCODE_COMMAND_RE.test(path.basename(cleaned))) return null;
+  const envObj = env && typeof env === 'object' ? env : {};
+  const candidates = [];
+  if (plat === 'win32') {
+    const localAppData = stripQuotes(envObj.LOCALAPPDATA || envObj.LocalAppData || '');
+    const appData = stripQuotes(envObj.APPDATA || envObj.AppData || '');
+    const userProfile = stripQuotes(envObj.USERPROFILE || envObj.UserProfile || '');
+    const programFiles = stripQuotes(envObj.ProgramFiles || envObj['ProgramFiles'] || '');
+    if (localAppData) {
+      candidates.push(path.join(localAppData, 'Programs', 'ai.opencode.desktop', 'resources', 'opencode-cli.exe'));
+      candidates.push(path.join(localAppData, 'Programs', 'opencode', 'opencode.exe'));
+      candidates.push(path.join(localAppData, 'opencode', 'bin', 'opencode.exe'));
+    }
+    if (appData) {
+      candidates.push(path.join(appData, 'npm', 'opencode.cmd'));
+      candidates.push(path.join(appData, 'npm', 'opencode.exe'));
+    }
+    if (userProfile) {
+      candidates.push(path.join(userProfile, '.opencode', 'bin', 'opencode.exe'));
+      candidates.push(path.join(userProfile, '.bun', 'bin', 'opencode.exe'));
+      candidates.push(path.join(userProfile, 'scoop', 'shims', 'opencode.exe'));
+    }
+    if (programFiles) candidates.push(path.join(programFiles, 'opencode', 'opencode.exe'));
+  } else {
+    const home = stripQuotes(envObj.HOME || '');
+    if (home) {
+      candidates.push(path.join(home, '.opencode', 'bin', 'opencode'));
+      candidates.push(path.join(home, '.bun', 'bin', 'opencode'));
+      candidates.push(path.join(home, '.local', 'bin', 'opencode'));
+    }
+    candidates.push('/usr/local/bin/opencode');
+    candidates.push('/opt/homebrew/bin/opencode');
+  }
+  for (const candidate of candidates) {
+    if (isExecutable(candidate, plat)) return candidate;
+  }
+  return null;
+}
+
+function resolveOpenCodeExecutable(command, {
+  env = process.env,
+  platform = process.platform,
+  findExecutable: findExecOverride,
+} = {}) {
+  const finder = typeof findExecOverride === 'function' ? findExecOverride : findExecutable;
+  const plat = platform || process.platform;
+  const envObj = env || process.env;
+  const found = finder(command, { env: envObj, platform: plat });
+  if (found) return found;
+  return findOpenCodeCli(command, { env: envObj, platform: plat });
 }
 
 const TOKEN_RE = /\{(promptPath|ticket|stage|codeRoot|taskDir|model|sessionId)\}/g;
@@ -243,7 +302,7 @@ function spawnOpenCode({
   const plat = platform || process.platform;
   const envObj = env || process.env;
   const command = typeof oc.command === 'string' && oc.command.trim() ? oc.command.trim() : 'opencode';
-  const finder = typeof findExecOverride === 'function' ? findExecOverride : findExecutable;
+  const finder = typeof findExecOverride === 'function' ? findExecOverride : resolveOpenCodeExecutable;
   const resolved = finder(command, { env: envObj, platform: plat });
   if (!resolved) {
     throw new AppError('opencode_not_found', 'OpenCode не найден, укажите путь в настройках.');
@@ -301,6 +360,8 @@ function spawnOpenCode({
 
 module.exports = {
   findExecutable,
+  findOpenCodeCli,
+  resolveOpenCodeExecutable,
   buildArgs,
   parseSessionId,
   serverUnavailableError,

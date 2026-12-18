@@ -22,6 +22,7 @@ function makeCore(overrides = {}) {
     'startRun', 'stopRun', 'getRun', 'activeRuns', 'getPaths', 'openFolder', 'writeClipboard',
     'selectDirectory', 'pathsCheck', 'testZedDelivery', 'confirmCalibration', 'getCalibration',
     'jiraStatus', 'jiraIssues', 'jiraIssue', 'jiraTransitions', 'jiraTransition', 'jiraComment',
+    'projectBranch', 'readTemplate', 'revealTemplate', 'importTemplate', 'selectFiles',
   ]) {
     core[name] = handler(name);
   }
@@ -32,8 +33,8 @@ async function invoke(handlers, channel, args) {
   return handlers[channel](args);
 }
 
-test('CHANNELS has exactly 30 expected channels in order', () => {
-  assert.equal(CHANNELS.length, 30);
+test('CHANNELS has exactly 35 expected channels in order', () => {
+  assert.equal(CHANNELS.length, 35);
   assert.deepEqual(CHANNELS, [
     'config:get', 'config:set', 'agents:status', 'agents:check', 'tickets:list',
     'tickets:create', 'tickets:get', 'tickets:artifact', 'tickets:history',
@@ -41,7 +42,8 @@ test('CHANNELS has exactly 30 expected channels in order', () => {
     'runs:get', 'runs:active', 'app:paths', 'app:openPath', 'clipboard:write', 'dialog:selectDirectory',
     'paths:check', 'zed:testDelivery', 'zed:confirmCalibration', 'zed:getCalibration',
     'jira:status', 'jira:issues', 'jira:issue', 'jira:transitions', 'jira:transition',
-    'jira:comment',
+    'jira:comment', 'git:branch', 'templates:read', 'templates:reveal', 'templates:import',
+    'dialog:selectFiles',
   ]);
 });
 
@@ -129,6 +131,23 @@ test('handlers return core results directly for valid args', async () => {
   assert.deepEqual(await invoke(h, 'jira:comment', { key: 'K-1', text: 'note' }), {
     name: 'jiraComment', args: [{ key: 'K-1', text: 'note' }],
   });
+  assert.deepEqual(await invoke(h, 'git:branch'), { name: 'projectBranch', args: [{}] });
+  assert.deepEqual(await invoke(h, 'git:branch', { root: 'r' }), { name: 'projectBranch', args: [{ root: 'r' }] });
+  assert.deepEqual(await invoke(h, 'templates:read'), { name: 'readTemplate', args: [{}] });
+  assert.deepEqual(await invoke(h, 'templates:read', { name: 'brief.md' }), {
+    name: 'readTemplate', args: [{ name: 'brief.md' }],
+  });
+  assert.deepEqual(await invoke(h, 'templates:reveal'), { name: 'revealTemplate', args: [{}] });
+  assert.deepEqual(await invoke(h, 'templates:reveal', { name: 'brief.md' }), {
+    name: 'revealTemplate', args: [{ name: 'brief.md' }],
+  });
+  assert.deepEqual(await invoke(h, 'templates:import', { sourcePath: 'C:/a.md' }), {
+    name: 'importTemplate', args: [{ sourcePath: 'C:/a.md' }],
+  });
+  assert.deepEqual(await invoke(h, 'dialog:selectFiles'), { name: 'selectFiles', args: [{}] });
+  assert.deepEqual(await invoke(h, 'dialog:selectFiles', { title: 'Pick' }), {
+    name: 'selectFiles', args: [{ title: 'Pick' }],
+  });
   assert.ok(calls.length >= 40);
 });
 
@@ -215,6 +234,16 @@ test('IPC validation rejects invalid arguments', async () => {
   await expectInvalid('jira:transition', { key: 'K', stage: 5 });
   await expectInvalid('jira:comment', { key: 'K' });
   await expectInvalid('jira:comment', { text: 'hi' });
+  await expectInvalid('git:branch', []);
+  await expectInvalid('git:branch', { root: 5 });
+  await expectInvalid('templates:read', []);
+  await expectInvalid('templates:read', { name: 5 });
+  await expectInvalid('templates:reveal', []);
+  await expectInvalid('templates:reveal', { name: 5 });
+  await expectInvalid('templates:import', {});
+  await expectInvalid('templates:import', { sourcePath: 5 });
+  await expectInvalid('dialog:selectFiles', []);
+  await expectInvalid('dialog:selectFiles', { title: 5 });
 });
 
 test('IPC enforces 2 MB prompt limits on run:start and clipboard:write', async () => {

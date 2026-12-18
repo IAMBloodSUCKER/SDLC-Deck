@@ -83,6 +83,20 @@
     server: 'Server',
   };
 
+  const ZED_REASON_LABELS = {
+    zed_timeout: 'Zed не ответил за отведённое время — увеличьте таймаут или задержку фокуса',
+    zed_exit_code: 'Zed завершился с ненулевым кодом',
+    spawn_error: 'Не удалось запустить Zed — проверьте команду запуска (укажите путь к Zed.exe)',
+    clipboard_error: 'Не удалось скопировать текст в буфер обмена',
+    not_calibrated: 'Доставка не откалибрована',
+    auto_submit_disabled: 'Автоматическая отправка отключена — промт остался в буфере обмена',
+    invalid_key_sequence: 'Некорректная последовательность действий',
+    unsupported_platform: 'GUI-автоматизация не поддерживается на этой платформе — промт в буфере',
+    driver_timeout: 'Ошибка драйвера клавиш: превышено время ожидания',
+    driver_failed: 'Ошибка драйвера клавиш',
+    driver_error: 'Ошибка драйвера клавиш',
+  };
+
   const POSITIVE_VERDICTS = new Set(['ПЛАН ОК', 'ГОТОВО', 'МОЖНО В MR']);
   const NEGATIVE_VERDICTS = new Set(['ПЕРЕДЕЛАТЬ', 'НА ДОРАБОТКУ', 'НЕЛЬЗЯ В MR']);
   const OVERRIDE_STATUSES = ['not_started', 'ready', 'done', 'returned', 'blocked'];
@@ -948,6 +962,41 @@
     }
   }
 
+  function setBranchIndicator(text, title) {
+    const el = byId('branch-indicator');
+    if (!el) return;
+    el.textContent = text || '';
+    el.setAttribute('title', title || 'Текущая ветка проекта');
+  }
+
+  let branchRequestSeq = 0;
+
+  async function refreshBranch() {
+    const root = state.filters.root;
+    const seq = ++branchRequestSeq;
+    if (!root) {
+      setBranchIndicator('', 'Текущая ветка проекта');
+      return;
+    }
+    setBranchIndicator('Ветка: …', 'Определяем ветку проекта…');
+    const res = await callApi('gitBranch', { root });
+    if (seq !== branchRequestSeq) return;
+    if (!res.ok || !isPlainObject(res.data)) {
+      setBranchIndicator('', 'Не удалось определить ветку проекта');
+      return;
+    }
+    if (res.data.detached === true) {
+      setBranchIndicator('Ветка: HEAD (detached)', 'Обнаружен detached HEAD: ' + root);
+      return;
+    }
+    const branch = typeof res.data.branch === 'string' ? res.data.branch : '';
+    if (!branch) {
+      setBranchIndicator('Ветка: —', 'Ветка не определена (возможно, это не git-репозиторий): ' + root);
+      return;
+    }
+    setBranchIndicator('Ветка: ' + branch, 'Текущая ветка проекта: ' + root);
+  }
+
   function renderRootSelect() {
     const select = byId('root-select');
     if (!select) return;
@@ -975,6 +1024,7 @@
     if (!roots.length) {
       state.filters.root = '';
       select.value = '';
+      refreshBranch().catch((err) => console.error(err));
       return;
     }
     let current = roots.find((root) => sameRootPath(root, state.filters.root));
@@ -985,6 +1035,7 @@
     state.filters.root = current;
     select.value = current;
     saveActiveRoot(current);
+    refreshBranch().catch((err) => console.error(err));
   }
 
   async function switchActiveRoot(rootValue) {
@@ -1205,9 +1256,16 @@
 
   function openNewTask() {
     let busy = false;
+    let modalClosed = false;
+    let previewOpen = false;
+    let previewRequestSeq = 0;
     openModal({
       title: 'Новая задача',
-      size: 'md',
+      size: 'lg',
+      onClose: () => {
+        modalClosed = true;
+        previewRequestSeq += 1;
+      },
       build({ body, footer, close }) {
         const idInput = make('input', {
           className: 'input',
@@ -1225,25 +1283,29 @@
             rootSelect.appendChild(make('option', { text: root, attrs: { value: root } }));
           }
         }
-        const templateSelect = make('select', { className: 'select' });
-        templateSelect.appendChild(make('option', { text: 'brief.md (по умолчанию)', attrs: { value: '' } }));
-        const templates = state.paths && state.paths.templates && Array.isArray(state.paths.templates.templates)
-          ? state.paths.templates.templates
-          : [];
-        for (const tpl of templates) {
-          if (typeof tpl === 'string' && tpl) {
-            templateSelect.appendChild(make('option', { text: tpl, attrs: { value: tpl } }));
-          }
-        }
         const rootHint = make('div', { className: 'hint' });
+        const bottomHint = make('div', { className: 'hint' });
+        function briefPathFor() {
+          const root = roots.length ? rootSelect.value : '';
+          if (!root) return '';
+          const id = idInput.value.trim() || '<ID>';
+          const sep = root.includes('\\') ? '\\' : '/';
+          return root.replace(/[\\/]+$/, '') + sep + 'task' + sep + id + sep + 'brief.md';
+        }
         function updateRootHint() {
           if (!roots.length) {
             rootHint.textContent = 'Нет настроенных проектов — добавьте папку в настройках.';
-          } else {
-            rootHint.textContent = 'Задача будет создана в папке: ' + rootSelect.value + '/task/';
+            bottomHint.textContent = 'Все артефакты задачи будут заранее созданы из шаблонов (brief.md и папка artifacts).';
+            return;
           }
+          const briefPath = briefPathFor();
+          rootHint.textContent = 'Бриф задачи будет создан по пути: ' + briefPath;
+          bottomHint.textContent = 'Все артефакты задачи будут заранее созданы из шаблонов (brief.md и папка artifacts). '
+            + '«Создать и открыть бриф» создаёт задачу и сразу открывает ' + briefPath + ' — заполните бриф, '
+            + 'а затем замените маркеры ЗАПОЛНИ в остальных файлах. «Создать» только создаёт файлы.';
         }
         rootSelect.addEventListener('change', updateRootHint);
+        idInput.addEventListener('input', updateRootHint);
         updateRootHint();
 
         const errorEl = make('div', { className: 'inline-error hidden' });
@@ -1257,13 +1319,199 @@
           }
         }
 
+        function currentTemplates() {
+          const templates = state.paths && state.paths.templates && Array.isArray(state.paths.templates.templates)
+            ? state.paths.templates.templates
+            : [];
+          const seen = new Set();
+          const out = [];
+          for (const tpl of templates) {
+            if (typeof tpl !== 'string') continue;
+            const name = tpl.trim();
+            if (!name || name === 'brief.md' || seen.has(name)) continue;
+            seen.add(name);
+            out.push(name);
+          }
+          return out;
+        }
+
+        const templateSelect = make('select', { className: 'select' });
+        function renderTemplateOptions(selected) {
+          clear(templateSelect);
+          templateSelect.appendChild(make('option', { text: 'brief.md (по умолчанию)', attrs: { value: '' } }));
+          const list = currentTemplates();
+          for (const tpl of list) {
+            templateSelect.appendChild(make('option', { text: tpl, attrs: { value: tpl } }));
+          }
+          const wanted = typeof selected === 'string' ? selected : '';
+          templateSelect.value = wanted && list.includes(wanted) ? wanted : '';
+        }
+        function selectedTemplateName() {
+          return templateSelect.value || 'brief.md';
+        }
+        renderTemplateOptions('');
+
+        const templatesDirEl = make('div', { className: 'hint template-path' });
+        function updateTemplatesDirHint() {
+          const dir = state.paths && typeof state.paths.templatesDir === 'string'
+            ? state.paths.templatesDir
+            : '';
+          if (!dir) {
+            templatesDirEl.textContent = 'Папка шаблонов не настроена.';
+            return;
+          }
+          const name = selectedTemplateName();
+          const sep = dir.includes('\\') ? '\\' : '/';
+          const fullPath = dir.replace(/[\\/]+$/, '') + sep + name;
+          templatesDirEl.textContent = (name === 'brief.md'
+            ? 'Встроенный шаблон (копируется в папку шаблонов): '
+            : 'Файл шаблона: ') + fullPath;
+        }
+        updateTemplatesDirHint();
+
+        const previewToggleBtn = make('button', {
+          className: 'btn btn-sm',
+          attrs: { type: 'button' },
+          text: 'Посмотреть шаблон',
+        });
+        const revealBtn = make('button', {
+          className: 'btn btn-sm',
+          attrs: { type: 'button' },
+          text: 'Перейти к расположению',
+        });
+        const importBtn = make('button', {
+          className: 'btn btn-sm',
+          attrs: { type: 'button' },
+          text: '＋ Добавить свой шаблон…',
+        });
+        const templateActions = make('div', {
+          className: 'template-actions',
+          children: [previewToggleBtn, revealBtn, importBtn],
+        });
+        const templateControl = make('div', {
+          className: 'template-control',
+          children: [templateSelect, templateActions],
+        });
+
+        const previewMeta = make('div', { className: 'artifact-meta' });
+        const previewEl = make('pre', { className: 'artifact-view template-preview' });
+        const previewWrap = make('div', {
+          className: 'template-preview-wrap hidden',
+          children: [previewMeta, previewEl],
+        });
+
+        async function loadPreview() {
+          const seq = ++previewRequestSeq;
+          const name = selectedTemplateName();
+          previewMeta.textContent = name + ' — загрузка…';
+          previewEl.textContent = '';
+          const res = await callApi('templateRead', name);
+          if (seq !== previewRequestSeq || modalClosed) return;
+          if (!res.ok) {
+            previewMeta.textContent = name;
+            previewEl.textContent = 'Не удалось загрузить шаблон: ' + errorMessage(res.error);
+            return;
+          }
+          const data = isPlainObject(res.data) ? res.data : {};
+          const pathText = typeof data.path === 'string' && data.path ? data.path : '';
+          previewMeta.textContent = pathText ? name + ' — ' + pathText : name;
+          previewEl.textContent = typeof data.content === 'string' ? data.content : '';
+        }
+
+        function setPreviewOpen(open) {
+          previewOpen = open === true;
+          if (previewOpen) {
+            previewWrap.classList.remove('hidden');
+            previewToggleBtn.textContent = 'Скрыть шаблон';
+            loadPreview().catch((err) => console.error(err));
+          } else {
+            previewWrap.classList.add('hidden');
+            previewToggleBtn.textContent = 'Посмотреть шаблон';
+            previewRequestSeq += 1;
+          }
+        }
+
+        async function importTemplates() {
+          if (busy) return;
+          importBtn.disabled = true;
+          setError('');
+          try {
+            const pickedRes = await callApi('selectFiles', { title: 'Выберите markdown-файлы шаблонов' });
+            if (!pickedRes.ok) {
+              const msg = 'Не удалось выбрать файлы: ' + errorMessage(pickedRes.error);
+              setError(msg);
+              showToast(msg, 'error');
+              return;
+            }
+            const files = Array.isArray(pickedRes.data)
+              ? pickedRes.data.filter((p) => typeof p === 'string' && p)
+              : [];
+            if (!files.length) return;
+            const imported = [];
+            const errors = [];
+            for (const file of files) {
+              const res = await callApi('templateImport', file);
+              if (res.ok && isPlainObject(res.data) && typeof res.data.name === 'string') {
+                imported.push(res.data.name);
+              } else {
+                errors.push(errorMessage(res.error));
+              }
+            }
+            if (imported.length) {
+              const pathsRes = await callApi('appPaths');
+              if (pathsRes.ok && isPlainObject(pathsRes.data)) state.paths = pathsRes.data;
+              renderTemplateOptions(imported[imported.length - 1]);
+              updateTemplatesDirHint();
+              if (previewOpen) loadPreview().catch((err) => console.error(err));
+              showToast('Шаблон добавлен: ' + imported.join(', '), 'ok');
+            }
+            if (errors.length) {
+              const msg = 'Не удалось добавить шаблон: ' + errors.join('; ');
+              setError(msg);
+              showToast(msg, 'error');
+            }
+          } finally {
+            importBtn.disabled = false;
+          }
+        }
+
+        previewToggleBtn.addEventListener('click', () => {
+          setPreviewOpen(!previewOpen);
+        });
+        templateSelect.addEventListener('change', () => {
+          updateTemplatesDirHint();
+          if (previewOpen) loadPreview().catch((err) => console.error(err));
+        });
+        revealBtn.addEventListener('click', () => {
+          const name = selectedTemplateName();
+          callApi('templateReveal', name).then((res) => {
+            if (!res.ok) {
+              showToast('Не удалось показать расположение: ' + errorMessage(res.error), 'error');
+            }
+          }).catch((err) => console.error(err));
+        });
+        importBtn.addEventListener('click', () => {
+          importTemplates().catch((err) => console.error(err));
+        });
+
         const submitBtn = make('button', {
-          className: 'btn btn-primary',
+          className: 'btn',
           attrs: { type: 'button' },
           text: 'Создать',
         });
+        const createOpenBtn = make('button', {
+          className: 'btn btn-primary',
+          attrs: { type: 'button' },
+          text: 'Создать и открыть бриф',
+        });
 
-        async function submit() {
+        function setSubmitting(value) {
+          busy = value;
+          submitBtn.disabled = value;
+          createOpenBtn.disabled = value;
+        }
+
+        async function submit(openBrief) {
           if (busy) return;
           const id = idInput.value.trim();
           if (!id) {
@@ -1276,8 +1524,7 @@
             return;
           }
           const template = templateSelect.value;
-          busy = true;
-          submitBtn.disabled = true;
+          setSubmitting(true);
           setError('');
           try {
             const args = { id };
@@ -1294,30 +1541,34 @@
             showToast('Задача ' + id + ' создана.', 'ok');
             await refreshTickets();
             await refreshActiveRuns();
+            if (openBrief === true) {
+              await openTicketDetail(id);
+            }
           } finally {
-            busy = false;
-            submitBtn.disabled = false;
+            setSubmitting(false);
           }
         }
 
         idInput.addEventListener('keydown', (evt) => {
           if (evt.key === 'Enter') {
             evt.preventDefault();
-            submit().catch((err) => console.error(err));
+            submit(false).catch((err) => console.error(err));
           }
         });
         submitBtn.addEventListener('click', () => {
-          submit().catch((err) => console.error(err));
+          submit(false).catch((err) => console.error(err));
+        });
+        createOpenBtn.addEventListener('click', () => {
+          submit(true).catch((err) => console.error(err));
         });
 
         body.appendChild(field('Идентификатор задачи', idInput));
         body.appendChild(field('Папка проекта', rootSelect));
         body.appendChild(rootHint);
-        body.appendChild(field('Шаблон брифа', templateSelect));
-        body.appendChild(make('div', {
-          className: 'hint',
-          text: 'Все артефакты задачи будут заранее созданы из шаблонов (brief.md и папка artifacts). Заполни бриф и замени маркеры ЗАПОЛНИ в остальных файлах.',
-        }));
+        body.appendChild(field('Шаблон брифа', templateControl));
+        body.appendChild(templatesDirEl);
+        body.appendChild(previewWrap);
+        body.appendChild(bottomHint);
         body.appendChild(errorEl);
 
         footer.appendChild(make('div', { className: 'spacer' }));
@@ -1329,6 +1580,7 @@
             on: { click: () => close('cancel') },
           }),
           submitBtn,
+          createOpenBtn,
         ]));
       },
     });
@@ -3214,6 +3466,10 @@
           const commandInput = textInput(draft.zed.command, { type: 'text', spellcheck: 'false' });
           commandInput.addEventListener('input', () => { draft.zed.command = commandInput.value; });
           section.appendChild(field('Команда запуска', commandInput));
+          section.appendChild(make('div', {
+            className: 'hint',
+            text: 'Пустое поле — команда «zed» ищется в PATH. На Windows укажите путь к Zed.exe, например I:\\Zed\\bin\\Zed.exe: файл-обёртка «zed» без расширения не запускается напрямую и не открывает окно.',
+          }));
 
           const openArgsInput = textareaInput((draft.zed.openArgs || []).join('\n'), 3);
           openArgsInput.addEventListener('input', () => {
@@ -3360,6 +3616,10 @@
           section.appendChild(make('div', { className: 'row', children: [addStepBtn] }));
           section.appendChild(make('div', {
             className: 'hint',
+            text: 'Это шаги GUI-автоматизации, которые выполняются в окне Zed после его открытия: «Клавиши» — нажать комбинации, «Новый тред» — открыть новый чат агента, «Вставка из буфера» — вставить промт, «Пауза» — подождать указанное число миллисекунд. Типичная последовательность: ctrl+shift+i → Новый тред (ctrl+n) → Вставка из буфера → enter. Зависит от настроенных keybindings Zed. Кнопка «Добавить шаг» добавляет новый шаг в конец последовательности.',
+          }));
+          section.appendChild(make('div', {
+            className: 'hint',
             text: 'Клавиши указываются через запятую, например: ctrl+shift+i, enter.',
           }));
           renderKeySeqEditor();
@@ -3438,9 +3698,11 @@
                 ],
               }));
               if (result.reason) {
+                const raw = String(result.reason);
+                const label = ZED_REASON_LABELS[raw];
                 calibrationBox.appendChild(make('div', {
                   className: 'hint',
-                  text: String(result.reason),
+                  text: label ? label + ' (' + raw + ')' : raw,
                 }));
               }
               if (result.message) {
@@ -3512,6 +3774,10 @@
 
             calibrationBox.appendChild(make('div', {
               className: 'hint',
+              text: 'Проверка копирует тестовый текст в буфер обмена, открывает Zed с папкой проекта, выполняет шаги последовательности и ждёт появления текста в чате агента. Затем подтвердите, появился ли текст.',
+            }));
+            calibrationBox.appendChild(make('div', {
+              className: 'hint',
               text: 'Проверка использует сохранённые настройки. Сначала сохраните изменения, если меняли их.',
             }));
           }
@@ -3524,9 +3790,13 @@
         // --- Section 4: OpenCode ---
         {
           const section = addSection('OpenCode');
-          const commandInput = textInput(draft.opencode.command, { type: 'text', spellcheck: 'false' });
+          const commandInput = textInput(draft.opencode.command, { type: 'text', spellcheck: 'false', placeholder: 'opencode' });
           commandInput.addEventListener('input', () => { draft.opencode.command = commandInput.value; });
           section.appendChild(field('Команда запуска', commandInput));
+          section.appendChild(make('div', {
+            className: 'hint',
+            text: 'Пустое поле — команда «opencode» ищется в PATH, а затем в типовых местах установки (включая ресурсы GUI-приложения OpenCode). GUI OpenCode не добавляет CLI в PATH: если агент не найден, укажите полный путь к opencode-cli.exe, например C:\\Users\\<имя>\\AppData\\Local\\Programs\\ai.opencode.desktop\\resources\\opencode-cli.exe.',
+          }));
 
           const modeSelect = make('select', { className: 'select' });
           modeSelect.appendChild(make('option', { text: 'CLI', attrs: { value: 'cli' } }));
@@ -3538,7 +3808,7 @@
           section.appendChild(field('Режим', modeSelect));
           section.appendChild(make('div', {
             className: 'hint',
-            text: 'Режим server недоступен: API сервера не подтверждён локальной справкой. Используйте cli.',
+            text: 'CLI — SDLC Deck сам запускает отдельный процесс OpenCode на каждый промт (команда + «Аргументы запуска», например run --file {promptPath}). Server — подключение к уже запущенному внешнему HTTP-серверу OpenCode; API сервера не подтверждён локальной справкой, поэтому режим не поддерживается. SDLC Deck не запускает собственный сервер и не занимает порты.',
           }));
 
           const argsInput = textareaInput((draft.opencode.argsTemplate || []).join('\n'), 3);
@@ -3604,6 +3874,11 @@
               sessionSend: {},
             };
           }
+          const serverBox = make('div', { className: 'stack' });
+          serverBox.appendChild(make('div', {
+            className: 'hint',
+            text: 'Режим Server не поддерживается: API сервера не подтверждён локальной справкой. Используйте CLI.',
+          }));
           const hostInput = textInput(draft.opencode.server.host || '127.0.0.1', {
             type: 'text',
             spellcheck: 'false',
@@ -3611,12 +3886,12 @@
           hostInput.addEventListener('input', () => {
             draft.opencode.server.host = hostInput.value;
           });
-          section.appendChild(field('Server: хост', hostInput));
-          section.appendChild(make('div', {
+          serverBox.appendChild(field('Server: хост', hostInput));
+          serverBox.appendChild(make('div', {
             className: 'hint',
             text: 'Разрешён только loopback: 127.0.0.1, localhost или ::1.',
           }));
-          section.appendChild(make('div', {
+          serverBox.appendChild(make('div', {
             className: 'inline-fields',
             children: [
               numberField('Server: порт', draft.opencode.server.port, { min: '1', max: '65535', step: '1' }, (num) => {
@@ -3626,6 +3901,13 @@
               }),
             ],
           }));
+          function updateModeVisibility() {
+            if (modeSelect.value === 'server') serverBox.classList.remove('hidden');
+            else serverBox.classList.add('hidden');
+          }
+          modeSelect.addEventListener('change', updateModeVisibility);
+          updateModeVisibility();
+          section.appendChild(serverBox);
 
           const agentsResultEl = make('div', { className: 'agents-result' });
 
@@ -4208,6 +4490,7 @@
       try {
         await refreshTickets();
         await refreshActiveRuns();
+        await refreshBranch();
         showToast('Обновлено.', 'ok');
       } catch (err) {
         showToast('Не удалось обновить: ' + errorMessage(err), 'error');

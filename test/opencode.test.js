@@ -9,6 +9,8 @@ const assert = require('node:assert/strict');
 
 const {
   findExecutable,
+  findOpenCodeCli,
+  resolveOpenCodeExecutable,
   buildArgs,
   parseSessionId,
   serverUnavailableError,
@@ -168,6 +170,58 @@ test('findExecutable: non-Windows requires executable permission and colon-separ
     fs.rmSync(dir, { recursive: true, force: true });
     fs.rmSync(other, { recursive: true, force: true });
   }
+});
+
+test('findExecutable: prefers PATHEXT variant over extension-less file on Windows', () => {
+  const dir = makeTempDir('sdlc-deck-oc-ext-');
+  try {
+    touch(path.join(dir, 'zed'));
+    touch(path.join(dir, 'zed.exe'));
+    assert.equal(
+      findExecutable(path.join(dir, 'zed'), { env: { PATH: '', PATHEXT: '.EXE' }, platform: 'win32' }),
+      path.join(dir, 'zed.exe'),
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('findOpenCodeCli: finds CLI bundled with OpenCode GUI', () => {
+  const local = makeTempDir('sdlc-deck-oc-local-');
+  try {
+    const cli = path.join(local, 'Programs', 'ai.opencode.desktop', 'resources', 'opencode-cli.exe');
+    fs.mkdirSync(path.dirname(cli), { recursive: true });
+    touch(cli);
+    const env = { LOCALAPPDATA: local, PATH: '', PATHEXT: '.EXE' };
+    assert.equal(findOpenCodeCli('opencode', { env, platform: 'win32' }), cli);
+    assert.equal(
+      resolveOpenCodeExecutable('opencode', {
+        env,
+        platform: 'win32',
+        findExecutable: () => null,
+      }),
+      cli,
+    );
+    assert.equal(findOpenCodeCli('my-oc', { env, platform: 'win32' }), null);
+    assert.equal(findOpenCodeCli(cli, { env, platform: 'win32' }), null);
+    assert.equal(findOpenCodeCli('opencode', { env: {}, platform: 'win32' }), null);
+  } finally {
+    fs.rmSync(local, { recursive: true, force: true });
+  }
+});
+
+test('resolveOpenCodeExecutable: uses finder result before fallback', () => {
+  const calls = [];
+  const result = resolveOpenCodeExecutable('opencode', {
+    env: { LOCALAPPDATA: 'x' },
+    platform: 'win32',
+    findExecutable: (cmd, opts) => {
+      calls.push([cmd, opts]);
+      return 'found-oc';
+    },
+  });
+  assert.equal(result, 'found-oc');
+  assert.deepEqual(calls, [['opencode', { env: { LOCALAPPDATA: 'x' }, platform: 'win32' }]]);
 });
 
 test('buildArgs: substitutes supported tokens and preserves unknown braces', () => {

@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -13,6 +14,13 @@ const ROOT = path.join(__dirname, '..');
 
 function makeTempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function assertCoreError(fn, code) {
+  assert.throws(fn, (err) => {
+    assert.equal(err && err.code, code);
+    return true;
+  });
 }
 
 test('createTicket: prefills brief and every artifact template without filling them', async () => {
@@ -75,5 +83,227 @@ test('createCore: seeding merges bundled templates without overwriting user file
   } finally {
     await core.shutdown();
     fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('projectBranch reads current git branch via spawn and handles detached/missing repos', async () => {
+  const dataDir = makeTempDir('sdlc-deck-core-branch-');
+  const projectRoot = makeTempDir('sdlc-deck-core-branch-project-');
+  const makeChild = (stdout, code = 0) => {
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.kill = () => {};
+    process.nextTick(() => {
+      if (stdout) child.stdout.emit('data', Buffer.from(stdout));
+      child.emit('close', code);
+    });
+    return child;
+  };
+  const spawnCalls = [];
+  let childFactory = () => makeChild('feature/demo\n');
+  const core = createCore({
+    configPath: path.join(dataDir, 'config.json'),
+    dataDir,
+    searchDirs: [ROOT],
+    deps: {
+      spawn: (cmd, args, options) => {
+        spawnCalls.push({ cmd, args, options });
+        return childFactory();
+      },
+    },
+  });
+  try {
+    assert.deepEqual(await core.projectBranch(), { branch: null, detached: false, root: null });
+    assert.equal(spawnCalls.length, 0);
+
+    core.setConfig({ roots: [projectRoot] });
+    assert.deepEqual(await core.projectBranch(), {
+      branch: 'feature/demo',
+      detached: false,
+      root: path.resolve(projectRoot),
+    });
+    assert.equal(spawnCalls.length, 1);
+    assert.equal(spawnCalls[0].cmd, 'git');
+    assert.ok(spawnCalls[0].args.includes('--abbrev-ref'));
+    assert.ok(spawnCalls[0].args.includes(path.resolve(projectRoot)));
+    assert.equal(spawnCalls[0].options.shell, false);
+
+    childFactory = () => makeChild('HEAD\n');
+    assert.deepEqual(await core.projectBranch(), {
+      branch: null,
+      detached: true,
+      root: path.resolve(projectRoot),
+    });
+
+    childFactory = () => makeChild('feature/x\n', 1);
+    assert.deepEqual(await core.projectBranch(), {
+      branch: null,
+      detached: false,
+      root: path.resolve(projectRoot),
+    });
+  } finally {
+    await core.shutdown();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test('readTemplate reads defaults and custom templates and rejects bad names', async () => {
+  const dataDir = makeTempDir('sdlc-deck-core-tpl-');
+  const core = createCore({
+    configPath: path.join(dataDir, 'config.json'),
+    dataDir,
+    searchDirs: [ROOT],
+  });
+  try {
+    const templatesDir = path.join(dataDir, 'templates');
+    const def = core.readTemplate();
+    assert.equal(def.name, 'brief.md');
+    assert.equal(def.path, path.join(templatesDir, 'brief.md'));
+    assert.equal(def.dir, templatesDir);
+    assert.match(def.content, /<TICKET>/);
+    assert.ok(def.size > 0);
+    assert.equal(typeof def.mtime, 'number');
+
+    fs.writeFileSync(path.join(templatesDir, 'custom.md'), '# Custom\n', 'utf8');
+    const custom = core.readTemplate({ name: 'custom.md' });
+    assert.equal(custom.name, 'custom.md');
+    assert.equal(custom.content, '# Custom\n');
+
+    assertCoreError(() => core.readTemplate({ name: 'nope.md' }), 'template_not_found');
+    assertCoreError(() => core.readTemplate({ name: '../x.md' }), 'invalid_args');
+  } finally {
+    await core.shutdown();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('importTemplate copies markdown briefs into templates and supports ticket creation', async () => {
+  const dataDir = makeTempDir('sdlc-deck-core-import-');
+  const projectRoot = makeTempDir('sdlc-deck-core-import-project-');
+  const sourceDir = makeTempDir('sdlc-deck-core-import-src-');
+  const core = createCore({
+    configPath: path.join(dataDir, 'config.json'),
+    dataDir,
+    searchDirs: [ROOT],
+  });
+  try {
+    const templatesDir = path.join(dataDir, 'templates');
+    const sourcePath = path.join(sourceDir, 'my-brief.md');
+    fs.writeFileSync(sourcePath, '# My <TICKET>\n', 'utf8');
+
+    const imported = core.importTemplate({ sourcePath });
+    assert.equal(imported.ok, true);
+    assert.equal(imported.name, 'my-brief.md');
+    assert.equal(imported.path, path.join(templatesDir, 'my-brief.md'));
+    assert.equal(imported.dir, templatesDir);
+    assert.ok(imported.templates.includes('my-brief.md'));
+    assert.equal(fs.readFileSync(imported.path, 'utf8'), '# My <TICKET>\n');
+
+    core.setConfig({ roots: [projectRoot] });
+    core.createTicket({ id: 'T-7', root: projectRoot, template: 'my-brief.md' });
+    const brief = fs.readFileSync(path.join(projectRoot, 'task', 'T-7', 'brief.md'), 'utf8');
+    assert.equal(brief, '# My T-7\n');
+
+    assertCoreError(() => core.importTemplate({ sourcePath }), 'conflict');
+
+    const notMd = path.join(sourceDir, 'notes.txt');
+    fs.writeFileSync(notMd, 'x', 'utf8');
+    assertCoreError(() => core.importTemplate({ sourcePath: notMd }), 'invalid_args');
+
+    assertCoreError(
+      () => core.importTemplate({ sourcePath: path.join(sourceDir, 'missing.md') }),
+      'path_not_found',
+    );
+  } finally {
+    await core.shutdown();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(projectRoot, { recursive: true, force: true });
+    fs.rmSync(sourceDir, { recursive: true, force: true });
+  }
+});
+
+test('revealTemplate calls revealPath with template path or directory', async () => {
+  const dataDir = makeTempDir('sdlc-deck-core-reveal-');
+  const revealed = [];
+  const core = createCore({
+    configPath: path.join(dataDir, 'config.json'),
+    dataDir,
+    searchDirs: [ROOT],
+    deps: { revealPath: (target) => revealed.push(target) },
+  });
+  try {
+    const templatesDir = path.join(dataDir, 'templates');
+    assert.deepEqual(core.revealTemplate({ name: 'brief.md' }), {
+      ok: true,
+      path: path.join(templatesDir, 'brief.md'),
+      dir: templatesDir,
+      name: 'brief.md',
+    });
+    assert.deepEqual(core.revealTemplate({}), {
+      ok: true,
+      path: templatesDir,
+      dir: templatesDir,
+      name: null,
+    });
+    assert.deepEqual(revealed, [path.join(templatesDir, 'brief.md'), templatesDir]);
+    assertCoreError(() => core.revealTemplate({ name: 'missing.md' }), 'template_not_found');
+    assertCoreError(() => core.revealTemplate({ name: '../x.md' }), 'invalid_args');
+  } finally {
+    await core.shutdown();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('revealTemplate reports open_unavailable without a revealPath dependency', async () => {
+  const dataDir = makeTempDir('sdlc-deck-core-reveal2-');
+  const core = createCore({
+    configPath: path.join(dataDir, 'config.json'),
+    dataDir,
+    searchDirs: [ROOT],
+  });
+  try {
+    assertCoreError(() => core.revealTemplate({ name: 'brief.md' }), 'open_unavailable');
+  } finally {
+    await core.shutdown();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('selectFiles normalizes dialog results and signals unavailability', async () => {
+  const dataDir = makeTempDir('sdlc-deck-core-files-');
+  const plainDir = makeTempDir('sdlc-deck-core-files-plain-');
+  let nextResult = ['a', '', null, 'b'];
+  const core = createCore({
+    configPath: path.join(dataDir, 'config.json'),
+    dataDir,
+    searchDirs: [ROOT],
+    deps: { selectFiles: async () => nextResult },
+  });
+  const plainCore = createCore({
+    configPath: path.join(plainDir, 'config.json'),
+    dataDir: plainDir,
+    searchDirs: [ROOT],
+  });
+  try {
+    assert.deepEqual(await core.selectFiles(), ['a', 'b']);
+    nextResult = null;
+    assert.deepEqual(await core.selectFiles(), []);
+    nextResult = 'single.md';
+    assert.deepEqual(await core.selectFiles(), ['single.md']);
+
+    await assert.rejects(
+      () => plainCore.selectFiles(),
+      (err) => {
+        assert.equal(err && err.code, 'dialog_unavailable');
+        return true;
+      },
+    );
+  } finally {
+    await core.shutdown();
+    await plainCore.shutdown();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(plainDir, { recursive: true, force: true });
   }
 });

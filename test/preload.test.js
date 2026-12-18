@@ -57,10 +57,11 @@ test('preload exposes api and only requires electron', () => {
   const api = exposed[0].value;
   assert.deepEqual(Object.keys(api).sort(), [
     'agentsCheck', 'agentsStatus', 'appPaths', 'artifactRead', 'clipboardWrite',
-    'configGet', 'configSet', 'history', 'jiraComment', 'jiraIssue', 'jiraIssues',
+    'configGet', 'configSet', 'gitBranch', 'history', 'jiraComment', 'jiraIssue', 'jiraIssues',
     'jiraStatus', 'jiraTransition', 'jiraTransitions', 'onEvent', 'openFolder', 'openInZed',
     'override', 'pathsCheck', 'promptBuild', 'runStart', 'runStop', 'runsActive',
-    'runsGet', 'selectDirectory', 'ticketsCreate', 'ticketsGet', 'ticketsList',
+    'runsGet', 'selectDirectory', 'selectFiles', 'templateImport', 'templateRead',
+    'templateReveal', 'ticketsCreate', 'ticketsGet', 'ticketsList',
     'zedConfirmCalibration', 'zedGetCalibration', 'zedTestDelivery',
   ].sort());
 });
@@ -106,6 +107,16 @@ test('preload maps every api method to a distinct channel covering CHANNELS', as
     ['jiraTransitions', ['T-1'], 'jira:transitions', [{ key: 'T-1' }]],
     ['jiraTransition', [{ key: 'T-1', transitionId: 11 }], 'jira:transition', [{ key: 'T-1', transitionId: 11 }]],
     ['jiraComment', [{ key: 'T-1', text: 'hi' }], 'jira:comment', [{ key: 'T-1', text: 'hi' }]],
+    ['gitBranch', [], 'git:branch', [{}]],
+    ['gitBranch', ['C:/p'], 'git:branch', [{ root: 'C:/p' }]],
+    ['gitBranch', [{ root: 'C:/p' }], 'git:branch', [{ root: 'C:/p' }]],
+    ['templateRead', [], 'templates:read', [{}]],
+    ['templateRead', ['x.md'], 'templates:read', [{ name: 'x.md' }]],
+    ['templateReveal', [], 'templates:reveal', [{}]],
+    ['templateReveal', ['x.md'], 'templates:reveal', [{ name: 'x.md' }]],
+    ['templateImport', ['C:/a.md'], 'templates:import', [{ sourcePath: 'C:/a.md' }]],
+    ['selectFiles', [], 'dialog:selectFiles', [{}]],
+    ['selectFiles', [{ title: 'Pick' }], 'dialog:selectFiles', [{ title: 'Pick' }]],
   ];
   const seen = new Set();
   for (const [method, args, channel, expectedArgs] of cases) {

@@ -34,6 +34,11 @@ const CHANNELS = [
   'jira:transitions',
   'jira:transition',
   'jira:comment',
+  'git:branch',
+  'templates:read',
+  'templates:reveal',
+  'templates:import',
+  'dialog:selectFiles',
 ];
 
 const MAX_PROMPT_ERROR = 'Промт превышает допустимый размер 2 МБ.';
@@ -311,6 +316,43 @@ function buildHandlers(core) {
         key: requireString(a.key),
         text: requireString(a.text),
       });
+    },
+
+    'git:branch': async (args) => {
+      const a = asArgsObject(args);
+      const out = {};
+      const root = optionalStringField(a, 'root');
+      if (root !== undefined) out.root = root;
+      return core.projectBranch(out);
+    },
+
+    'templates:read': async (args) => {
+      const a = asArgsObject(args);
+      const out = {};
+      const name = optionalStringField(a, 'name');
+      if (name !== undefined) out.name = name;
+      return core.readTemplate(out);
+    },
+
+    'templates:reveal': async (args) => {
+      const a = asArgsObject(args);
+      const out = {};
+      const name = optionalStringField(a, 'name');
+      if (name !== undefined) out.name = name;
+      return core.revealTemplate(out);
+    },
+
+    'templates:import': async (args) => {
+      const a = asArgsObject(args);
+      return core.importTemplate({ sourcePath: requireString(a.sourcePath) });
+    },
+
+    'dialog:selectFiles': async (args) => {
+      const a = asArgsObject(args);
+      const out = {};
+      const title = optionalStringField(a, 'title');
+      if (title !== undefined) out.title = title;
+      return core.selectFiles(out);
     },
   };
 
