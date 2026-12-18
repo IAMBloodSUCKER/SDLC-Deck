@@ -89,6 +89,10 @@
 
   const CLIPBOARD_BANNER = 'Промт в буфере. Вставь его в чат агента Zed';
 
+  const ROOT_ACTION_ADD = '__sdlc_add_project__';
+  const ROOT_ACTION_MANAGE = '__sdlc_manage_projects__';
+  const ACTIVE_ROOT_KEY = 'sdlc-deck.activeRoot';
+
   const ROLE_DEFAULT_FILES = {
     plan: 'implementer.md',
     'plan-review': 'plan-reviewer.md',
@@ -903,28 +907,140 @@
     updateBanner();
   }
 
+  function configuredRootsList() {
+    return Array.isArray(state.config.roots)
+      ? state.config.roots.filter((r) => typeof r === 'string' && r.trim()).map((r) => r.trim())
+      : [];
+  }
+
+  function normalizeRootForCompare(value) {
+    const raw = typeof value === 'string' ? value.trim() : '';
+    if (!raw) return '';
+    const stripped = raw.replace(/[\\/]+$/, '');
+    const normalized = stripped || raw.charAt(0);
+    return /win/i.test(navigator.platform || '') ? normalized.toLowerCase() : normalized;
+  }
+
+  function sameRootPath(a, b) {
+    const left = normalizeRootForCompare(a);
+    const right = normalizeRootForCompare(b);
+    return Boolean(left) && left === right;
+  }
+
+  function readSavedActiveRoot() {
+    try {
+      const value = window.localStorage.getItem(ACTIVE_ROOT_KEY);
+      return typeof value === 'string' ? value.trim() : '';
+    } catch (err) {
+      return '';
+    }
+  }
+
+  function saveActiveRoot(value) {
+    try {
+      if (typeof value === 'string' && value.trim()) {
+        window.localStorage.setItem(ACTIVE_ROOT_KEY, value.trim());
+      } else {
+        window.localStorage.removeItem(ACTIVE_ROOT_KEY);
+      }
+    } catch (err) {
+      // Selection persistence is best-effort.
+    }
+  }
+
   function renderRootSelect() {
     const select = byId('root-select');
     if (!select) return;
-    const roots = Array.isArray(state.config.roots)
-      ? state.config.roots.filter((r) => typeof r === 'string' && r.trim()).map((r) => r.trim())
-      : [];
+    const roots = configuredRootsList();
     clear(select);
     if (!roots.length) {
       select.appendChild(make('option', {
         text: '— нет проектов —',
         attrs: { value: '', disabled: true, selected: true },
       }));
-      select.disabled = true;
+    } else {
+      for (const root of roots) {
+        select.appendChild(make('option', { text: root, attrs: { value: root } }));
+      }
+    }
+    select.appendChild(make('option', {
+      text: '＋ Добавить проект…',
+      attrs: { value: ROOT_ACTION_ADD },
+    }));
+    select.appendChild(make('option', {
+      text: 'Настроить проекты…',
+      attrs: { value: ROOT_ACTION_MANAGE },
+    }));
+    select.disabled = false;
+    if (!roots.length) {
       state.filters.root = '';
+      select.value = '';
       return;
     }
-    select.disabled = false;
-    for (const root of roots) {
-      select.appendChild(make('option', { text: root, attrs: { value: root } }));
+    let current = roots.find((root) => sameRootPath(root, state.filters.root));
+    if (!current) {
+      const saved = readSavedActiveRoot();
+      current = (saved && roots.find((root) => sameRootPath(root, saved))) || roots[0];
     }
-    if (!roots.includes(state.filters.root)) state.filters.root = roots[0];
-    select.value = state.filters.root;
+    state.filters.root = current;
+    select.value = current;
+    saveActiveRoot(current);
+  }
+
+  async function switchActiveRoot(rootValue) {
+    const roots = configuredRootsList();
+    const matched = roots.find((root) => sameRootPath(root, rootValue));
+    if (!matched) {
+      renderRootSelect();
+      return;
+    }
+    state.filters.root = matched;
+    saveActiveRoot(matched);
+    if (state.detailEntry && !state.detailEntry.closed) {
+      try {
+        state.detailEntry.close('root-switch');
+      } catch (err) {
+        console.error(err);
+      }
+    }
+    renderRootSelect();
+    await refreshTickets();
+    await refreshActiveRuns();
+  }
+
+  async function addProjectFromPicker() {
+    const select = byId('root-select');
+    renderRootSelect();
+    if (select) select.disabled = true;
+    try {
+      const picked = await pickDirectory('Выберите папку проекта');
+      if (!picked) return;
+      const roots = configuredRootsList();
+      const existing = roots.find((root) => sameRootPath(root, picked));
+      if (existing) {
+        await switchActiveRoot(existing);
+        return;
+      }
+      const check = await checkPath(picked, '');
+      if (!check.ok) {
+        showToast('Не удалось добавить проект: папка недоступна.', 'error');
+        return;
+      }
+      const payload = normalizeConfig(cloneJson(state.config));
+      payload.roots = roots.concat([picked]);
+      const res = await callApi('configSet', payload);
+      if (!res.ok) {
+        showToast('Не удалось добавить проект: ' + errorMessage(res.error), 'error');
+        return;
+      }
+      state.config = normalizeConfig(res.data);
+      const added = configuredRootsList().find((root) => sameRootPath(root, picked)) || picked;
+      updateBanner();
+      await switchActiveRoot(added);
+      showToast('Проект добавлен: ' + added, 'ok');
+    } finally {
+      renderRootSelect();
+    }
   }
 
   function updateBanner() {
@@ -4109,10 +4225,22 @@
     const rootSelect = byId('root-select');
     if (rootSelect) {
       rootSelect.addEventListener('change', () => {
-        state.filters.root = rootSelect.value;
-        refreshTickets()
-          .then(() => refreshActiveRuns())
-          .catch((err) => showToast('Не удалось обновить: ' + errorMessage(err), 'error'));
+        const value = rootSelect.value;
+        if (value === ROOT_ACTION_ADD) {
+          addProjectFromPicker().catch((err) => {
+            showToast('Не удалось добавить проект: ' + errorMessage(err), 'error');
+            renderRootSelect();
+          });
+          return;
+        }
+        if (value === ROOT_ACTION_MANAGE) {
+          renderRootSelect();
+          openSettings();
+          return;
+        }
+        switchActiveRoot(value).catch((err) => {
+          showToast('Не удалось переключить проект: ' + errorMessage(err), 'error');
+        });
       });
     }
 
