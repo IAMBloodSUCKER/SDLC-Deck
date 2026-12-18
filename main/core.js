@@ -27,7 +27,6 @@ const {
   MAX_PROMPT_BYTES,
   detectDir,
   listPromptFiles,
-  resolvePromptsDir,
   buildPrompt,
 } = require('./prompt');
 const { getStage, STAGE_IDS } = require('./status');
@@ -45,6 +44,47 @@ const MAX_NOTE_LENGTH = 500;
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isDirectory(p) {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function copyDirSync(src, dst) {
+  fs.mkdirSync(dst, { recursive: true });
+  let entries;
+  try {
+    entries = fs.readdirSync(src);
+  } catch {
+    return;
+  }
+  for (const name of entries) {
+    const from = path.join(src, name);
+    const to = path.join(dst, name);
+    let st;
+    try {
+      st = fs.statSync(from);
+    } catch {
+      continue;
+    }
+    if (st.isDirectory()) copyDirSync(from, to);
+    else if (st.isFile()) fs.writeFileSync(to, fs.readFileSync(from));
+  }
+}
+
+function seedDir(source, target) {
+  if (!source || !target) return;
+  try {
+    if (path.resolve(source) === path.resolve(target)) return;
+    if (isDirectory(target)) return;
+    copyDirSync(source, target);
+  } catch {
+    // Seeding is best-effort; bundled sources remain available as fallback.
+  }
 }
 
 function createCore(options = {}) {
@@ -75,6 +115,11 @@ function createCore(options = {}) {
     if (!searchDirs.includes(resolved)) searchDirs.push(resolved);
   }
 
+  const userPromptsDir = path.join(dataDir, 'prompts');
+  const userTemplatesDir = path.join(dataDir, 'templates');
+  seedDir(detectDir('prompts', searchDirs), userPromptsDir);
+  seedDir(detectDir('templates', searchDirs), userTemplatesDir);
+
   const env = opts.env && typeof opts.env === 'object' ? opts.env : process.env;
   const platform = typeof opts.platform === 'string' ? opts.platform : process.platform;
   const watch = opts.watch === true;
@@ -90,6 +135,9 @@ function createCore(options = {}) {
   const selectDirectoryFn = typeof opts.selectDirectory === 'function'
     ? opts.selectDirectory
     : (typeof deps.selectDirectory === 'function' ? deps.selectDirectory : null);
+  const openPathFn = typeof opts.openPath === 'function'
+    ? opts.openPath
+    : (typeof deps.openPath === 'function' ? deps.openPath : null);
 
   // ---------------------------------------------------------------------------
   // Event bus
@@ -292,15 +340,23 @@ function createCore(options = {}) {
   // ---------------------------------------------------------------------------
   // Paths
   // ---------------------------------------------------------------------------
+  function effectivePromptsDir() {
+    const cfg = typeof config.promptsDir === 'string' ? config.promptsDir.trim() : '';
+    if (cfg) return path.resolve(cfg);
+    if (isDirectory(userPromptsDir)) return userPromptsDir;
+    return detectDir('prompts', searchDirs) || null;
+  }
+
+  function effectiveTemplatesDir() {
+    const cfg = typeof config.templatesDir === 'string' ? config.templatesDir.trim() : '';
+    if (cfg) return path.resolve(cfg);
+    if (isDirectory(userTemplatesDir)) return userTemplatesDir;
+    return detectDir('templates', searchDirs) || null;
+  }
+
   function getPaths() {
-    const promptsDir = resolvePromptsDir({
-      promptsDir: config.promptsDir,
-      searchDirs,
-    }) || null;
-    const cfgTemplates = typeof config.templatesDir === 'string' && config.templatesDir.trim()
-      ? path.resolve(config.templatesDir.trim())
-      : null;
-    const templatesDir = cfgTemplates || detectDir('templates', searchDirs) || null;
+    const promptsDir = effectivePromptsDir();
+    const templatesDir = effectiveTemplatesDir();
     return {
       configPath,
       dataDir,
@@ -470,9 +526,7 @@ function createCore(options = {}) {
     }
     fs.mkdirSync(taskDir, { recursive: true });
 
-    const cfgTemplates = typeof config.templatesDir === 'string' && config.templatesDir.trim()
-      ? path.resolve(config.templatesDir.trim())
-      : (detectDir('templates', searchDirs) || '');
+    const cfgTemplates = effectiveTemplatesDir() || '';
     const templatePath = cfgTemplates ? path.join(cfgTemplates, templateName) : '';
     const targetBrief = path.join(taskDir, 'brief.md');
     if (templatePath) {
@@ -598,7 +652,7 @@ function createCore(options = {}) {
       ticketId: id,
       stage: stageInfo.id,
       root,
-      promptsDir: config.promptsDir,
+      promptsDir: effectivePromptsDir() || '',
       promptFiles: config.promptFiles,
       searchDirs,
       tmpDir,
@@ -671,6 +725,36 @@ function createCore(options = {}) {
     }
     const result = await fn(a);
     return typeof result === 'string' && result ? result : null;
+  }
+
+  async function openFolder(args = {}) {
+    const a = isPlainObject(args) ? args : {};
+    const kind = typeof a.kind === 'string' ? a.kind.trim() : '';
+    if (kind !== 'prompts' && kind !== 'templates') {
+      throw new AppError('invalid_args', 'Неизвестный тип папки.');
+    }
+    const paths = getPaths();
+    const target = kind === 'prompts' ? paths.promptsDir : paths.templatesDir;
+    if (!target || !isDirectory(target)) {
+      throw new AppError('path_not_found', 'Папка не найдена.');
+    }
+    const fn = typeof a.openPath === 'function' ? a.openPath : openPathFn;
+    if (typeof fn !== 'function') {
+      throw new AppError('open_unavailable', 'Открытие папки недоступно.');
+    }
+    let res;
+    try {
+      res = await fn(target);
+    } catch (err) {
+      throw new AppError(
+        'open_failed',
+        `Не удалось открыть папку: ${err && err.message ? err.message : String(err)}`,
+      );
+    }
+    if (typeof res === 'string' && res.trim()) {
+      throw new AppError('open_failed', res.trim());
+    }
+    return { ok: true, path: target };
   }
 
   function pathsCheck(args = {}) {
@@ -1013,6 +1097,7 @@ function createCore(options = {}) {
     stopAll,
     writeClipboard,
     selectDirectory,
+    openFolder,
     pathsCheck,
     openInZed,
     testZedDelivery,

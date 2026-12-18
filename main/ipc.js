@@ -21,6 +21,7 @@ const CHANNELS = [
   'runs:get',
   'runs:active',
   'app:paths',
+  'app:openPath',
   'clipboard:write',
   'dialog:selectDirectory',
   'paths:check',
@@ -220,6 +221,14 @@ function buildHandlers(core) {
 
     'runs:active': async () => core.activeRuns(),
     'app:paths': async () => core.getPaths(),
+
+    'app:openPath': async (args) => {
+      const a = asArgsObject(args);
+      if (typeof a.kind !== 'string' || (a.kind !== 'prompts' && a.kind !== 'templates')) {
+        throw invalidArgs();
+      }
+      return core.openFolder({ kind: a.kind });
+    },
 
     'clipboard:write': async (args) => {
       let text;

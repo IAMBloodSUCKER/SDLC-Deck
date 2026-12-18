@@ -19,7 +19,7 @@ function makeCore(overrides = {}) {
   for (const name of [
     'getConfig', 'setConfig', 'agentsStatus', 'agentsCheck', 'listTickets', 'createTicket',
     'getTicket', 'getArtifact', 'getHistory', 'override', 'openInZed', 'promptBuild',
-    'startRun', 'stopRun', 'getRun', 'activeRuns', 'getPaths', 'writeClipboard',
+    'startRun', 'stopRun', 'getRun', 'activeRuns', 'getPaths', 'openFolder', 'writeClipboard',
     'selectDirectory', 'pathsCheck', 'testZedDelivery', 'confirmCalibration', 'getCalibration',
     'jiraStatus', 'jiraIssues', 'jiraIssue', 'jiraTransitions', 'jiraTransition', 'jiraComment',
   ]) {
@@ -32,13 +32,13 @@ async function invoke(handlers, channel, args) {
   return handlers[channel](args);
 }
 
-test('CHANNELS has exactly 29 expected channels in order', () => {
-  assert.equal(CHANNELS.length, 29);
+test('CHANNELS has exactly 30 expected channels in order', () => {
+  assert.equal(CHANNELS.length, 30);
   assert.deepEqual(CHANNELS, [
     'config:get', 'config:set', 'agents:status', 'agents:check', 'tickets:list',
     'tickets:create', 'tickets:get', 'tickets:artifact', 'tickets:history',
     'tickets:override', 'tickets:openInZed', 'prompt:build', 'run:start', 'run:stop',
-    'runs:get', 'runs:active', 'app:paths', 'clipboard:write', 'dialog:selectDirectory',
+    'runs:get', 'runs:active', 'app:paths', 'app:openPath', 'clipboard:write', 'dialog:selectDirectory',
     'paths:check', 'zed:testDelivery', 'zed:confirmCalibration', 'zed:getCalibration',
     'jira:status', 'jira:issues', 'jira:issue', 'jira:transitions', 'jira:transition',
     'jira:comment',
@@ -103,6 +103,8 @@ test('handlers return core results directly for valid args', async () => {
   assert.deepEqual(await invoke(h, 'runs:get', { runId: 'r-1' }), { name: 'getRun', args: ['r-1'] });
   assert.deepEqual(await invoke(h, 'runs:active'), { name: 'activeRuns', args: [] });
   assert.deepEqual(await invoke(h, 'app:paths'), { name: 'getPaths', args: [] });
+  assert.deepEqual(await invoke(h, 'app:openPath', { kind: 'prompts' }), { name: 'openFolder', args: [{ kind: 'prompts' }] });
+  assert.deepEqual(await invoke(h, 'app:openPath', { kind: 'templates' }), { name: 'openFolder', args: [{ kind: 'templates' }] });
   assert.deepEqual(await invoke(h, 'clipboard:write', 'text'), { name: 'writeClipboard', args: ['text'] });
   assert.deepEqual(await invoke(h, 'clipboard:write', { text: 'text' }), { name: 'writeClipboard', args: ['text'] });
   assert.deepEqual(await invoke(h, 'dialog:selectDirectory'), { name: 'selectDirectory', args: [{}] });
@@ -195,6 +197,9 @@ test('IPC validation rejects invalid arguments', async () => {
   await expectInvalid('clipboard:write', {});
   await expectInvalid('dialog:selectDirectory', []);
   await expectInvalid('dialog:selectDirectory', { title: 5 });
+  await expectInvalid('app:openPath', {});
+  await expectInvalid('app:openPath', { kind: 5 });
+  await expectInvalid('app:openPath', { kind: 'x' });
   await expectInvalid('paths:check', {});
   await expectInvalid('paths:check', { path: '   ' }, 'Некорректный путь.');
   await expectInvalid('paths:check', { path: 5 }, 'Некорректный путь.');

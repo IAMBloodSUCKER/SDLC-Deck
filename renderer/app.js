@@ -2788,13 +2788,15 @@
     });
     checkBtn.addEventListener('click', async () => {
       const value = input.value.trim();
-      if (!value) {
+      const fallback = typeof opts.defaultPath === 'string' ? opts.defaultPath.trim() : '';
+      const target = value || fallback;
+      if (!target) {
         setCheckResult(checkResultEl, { ok: false, text: 'Путь не задан.' });
         return;
       }
       checkBtn.disabled = true;
       try {
-        setCheckResult(checkResultEl, await checkPath(value, opts.kind || ''));
+        setCheckResult(checkResultEl, await checkPath(target, opts.kind || ''));
       } catch (err) {
         setCheckResult(checkResultEl, { ok: false, text: 'Ошибка проверки: ' + errorMessage(err) });
       } finally {
@@ -2802,15 +2804,31 @@
       }
     });
 
+    let openBtn = null;
+    if (opts.openKind) {
+      openBtn = make('button', {
+        className: 'btn',
+        attrs: { type: 'button' },
+        text: 'Открыть папку',
+      });
+      openBtn.addEventListener('click', async () => {
+        const res = await callApi('openFolder', opts.openKind);
+        if (!res.ok) {
+          showToast('Не удалось открыть папку: ' + errorMessage(res.error), 'error');
+        }
+      });
+    }
+
     input.addEventListener('input', () => {
       if (typeof opts.onChange === 'function') opts.onChange(input.value);
     });
 
+    const rowChildren = openBtn ? [input, pickBtn, openBtn, checkBtn] : [input, pickBtn, checkBtn];
     const row = make('div', {
       className: 'field-row',
-      children: [input, pickBtn, checkBtn],
+      children: rowChildren,
     });
-    return { input, pickBtn, checkBtn, row, resultEl: checkResultEl };
+    return { input, pickBtn, openBtn, checkBtn, row, resultEl: checkResultEl };
   }
 
   function buildRootsEditor(options) {
@@ -2989,30 +3007,40 @@
             text: 'Папка проекта должна содержать каталог task/ (например, project/task/TICKET-1/).',
           }));
 
+          const defaultPromptsDir = isPlainObject(state.paths) && typeof state.paths.promptsDir === 'string'
+            ? state.paths.promptsDir
+            : '';
           const promptsEditor = makeDirEditor({
             value: draft.promptsDir,
             pickTitle: 'Выберите папку промтов',
             kind: 'prompts',
+            defaultPath: defaultPromptsDir,
+            openKind: 'prompts',
             onChange: (value) => { draft.promptsDir = value; },
           });
           section.appendChild(field('Папка промтов', promptsEditor.row));
           section.appendChild(promptsEditor.resultEl);
           section.appendChild(make('div', {
             className: 'hint',
-            text: 'Ожидаются файлы ролей: implementer.md, plan-reviewer.md, sdd-reviewer.md, map-keeper.md, final-reviewer.md.',
+            text: 'Если поле пустое, используется встроенная папка промтов (её можно менять). Ожидаются файлы ролей: implementer.md, plan-reviewer.md, sdd-reviewer.md, map-keeper.md, final-reviewer.md.',
           }));
 
+          const defaultTemplatesDir = isPlainObject(state.paths) && typeof state.paths.templatesDir === 'string'
+            ? state.paths.templatesDir
+            : '';
           const templatesEditor = makeDirEditor({
             value: draft.templatesDir,
             pickTitle: 'Выберите папку шаблонов',
             kind: 'templates',
+            defaultPath: defaultTemplatesDir,
+            openKind: 'templates',
             onChange: (value) => { draft.templatesDir = value; },
           });
           section.appendChild(field('Папка шаблонов', templatesEditor.row));
           section.appendChild(templatesEditor.resultEl);
           section.appendChild(make('div', {
             className: 'hint',
-            text: 'Ожидается шаблон brief.md.',
+            text: 'Если поле пустое, используется встроенная папка шаблонов (её можно менять). Ожидается шаблон brief.md.',
           }));
         }
 
@@ -3766,8 +3794,6 @@
       },
       build({ body, footer, close }) {
         const roots = Array.isArray(state.config.roots) ? state.config.roots.slice() : [];
-        let promptsDir = typeof state.config.promptsDir === 'string' ? state.config.promptsDir : '';
-        let templatesDir = typeof state.config.templatesDir === 'string' ? state.config.templatesDir : '';
         let saving = false;
 
         const wizard = make('div', { className: 'wizard' });
@@ -3783,41 +3809,11 @@
         const rootsEditor = buildRootsEditor({ list: roots });
         step1.appendChild(rootsEditor.container);
         step1.appendChild(buildAddRootRow(roots, rootsEditor.render));
+        step1.appendChild(make('div', {
+          className: 'hint',
+          text: 'Промты и шаблоны уже встроены в приложение. Их можно изменить позже в настройках (кнопка «Открыть папку»).',
+        }));
         wizard.appendChild(step1);
-
-        // Step 2: prompts folder
-        const step2 = make('div', { className: 'wizard-step' });
-        step2.appendChild(make('span', { className: 'field-label', text: '2. Папка промтов' }));
-        step2.appendChild(make('div', {
-          className: 'hint',
-          text: 'Папка с файлами ролей: implementer.md, plan-reviewer.md, sdd-reviewer.md, map-keeper.md, final-reviewer.md.',
-        }));
-        const promptsEditor = makeDirEditor({
-          value: promptsDir,
-          pickTitle: 'Выберите папку промтов',
-          kind: 'prompts',
-          onChange: (value) => { promptsDir = value; },
-        });
-        step2.appendChild(promptsEditor.row);
-        step2.appendChild(promptsEditor.resultEl);
-        wizard.appendChild(step2);
-
-        // Step 3: templates folder
-        const step3 = make('div', { className: 'wizard-step' });
-        step3.appendChild(make('span', { className: 'field-label', text: '3. Папка шаблонов' }));
-        step3.appendChild(make('div', {
-          className: 'hint',
-          text: 'Папка с шаблонами (brief.md).',
-        }));
-        const templatesEditor = makeDirEditor({
-          value: templatesDir,
-          pickTitle: 'Выберите папку шаблонов',
-          kind: 'templates',
-          onChange: (value) => { templatesDir = value; },
-        });
-        step3.appendChild(templatesEditor.row);
-        step3.appendChild(templatesEditor.resultEl);
-        wizard.appendChild(step3);
 
         const errorEl = make('div', { className: 'inline-error hidden' });
         function setError(msg) {
@@ -3865,8 +3861,6 @@
           try {
             const next = normalizeConfig(cloneJson(state.config));
             next.roots = cleanRoots;
-            next.promptsDir = String(promptsDir).trim();
-            next.templatesDir = String(templatesDir).trim();
             const res = await callApi('configSet', next);
             if (!res.ok) {
               const msg = 'Не удалось сохранить настройки: ' + errorMessage(res.error);

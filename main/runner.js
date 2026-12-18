@@ -196,7 +196,7 @@ function createRunner(deps = {}) {
         ticketId: id,
         stage,
         root,
-        promptsDir: cfg.promptsDir,
+        promptsDir: paths.promptsDir || cfg.promptsDir,
         promptFiles: cfg.promptFiles,
         searchDirs: paths.searchDirs,
         tmpDir,

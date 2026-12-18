@@ -2,7 +2,7 @@
 
 const path = require('path');
 const { pathToFileURL } = require('url');
-const { app, BrowserWindow, ipcMain, dialog, session } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, session, shell } = require('electron');
 const { createCore } = require('./core');
 const { registerIpc } = require('./ipc');
 
@@ -135,6 +135,7 @@ app.whenReady().then(() => {
     searchDirs,
     watch: true,
     selectDirectory,
+    openPath: (target) => shell.openPath(target),
   });
 
   installCsp();

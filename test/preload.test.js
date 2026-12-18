@@ -58,7 +58,7 @@ test('preload exposes api and only requires electron', () => {
   assert.deepEqual(Object.keys(api).sort(), [
     'agentsCheck', 'agentsStatus', 'appPaths', 'artifactRead', 'clipboardWrite',
     'configGet', 'configSet', 'history', 'jiraComment', 'jiraIssue', 'jiraIssues',
-    'jiraStatus', 'jiraTransition', 'jiraTransitions', 'onEvent', 'openInZed',
+    'jiraStatus', 'jiraTransition', 'jiraTransitions', 'onEvent', 'openFolder', 'openInZed',
     'override', 'pathsCheck', 'promptBuild', 'runStart', 'runStop', 'runsActive',
     'runsGet', 'selectDirectory', 'ticketsCreate', 'ticketsGet', 'ticketsList',
     'zedConfirmCalibration', 'zedGetCalibration', 'zedTestDelivery',
@@ -89,6 +89,8 @@ test('preload maps every api method to a distinct channel covering CHANNELS', as
     ['history', ['T-1'], 'tickets:history', [{ id: 'T-1' }]],
     ['override', [{ id: 'T-1' }], 'tickets:override', [{ id: 'T-1' }]],
     ['appPaths', [], 'app:paths', []],
+    ['openFolder', ['prompts'], 'app:openPath', [{ kind: 'prompts' }]],
+    ['openFolder', ['templates'], 'app:openPath', [{ kind: 'templates' }]],
     ['clipboardWrite', ['abc'], 'clipboard:write', [{ text: 'abc' }]],
     ['selectDirectory', [], 'dialog:selectDirectory', [{}]],
     ['selectDirectory', [{ title: 'x' }], 'dialog:selectDirectory', [{ title: 'x' }]],

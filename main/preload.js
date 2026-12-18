@@ -23,6 +23,7 @@ const api = {
   history: (id) => ipcRenderer.invoke('tickets:history', { id }),
   override: (args) => ipcRenderer.invoke('tickets:override', args),
   appPaths: () => ipcRenderer.invoke('app:paths'),
+  openFolder: (kind) => ipcRenderer.invoke('app:openPath', { kind }),
   clipboardWrite: (text) => ipcRenderer.invoke('clipboard:write', { text }),
   selectDirectory: (args) => ipcRenderer.invoke('dialog:selectDirectory', args || {}),
   pathsCheck: (args) => ipcRenderer.invoke('paths:check', args),
