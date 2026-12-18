@@ -100,16 +100,16 @@ test('app.js uses window.api and contains no forbidden constructs', () => {
   }
 });
 
-test('guide.js exposes 5 pages with valid structure and SVGs', () => {
+test('guide.js exposes 6 pages with valid structure and SVGs', () => {
   const src = read('renderer/guide.js');
   for (const bad of ['innerHTML', 'require(', 'process.', 'http://', 'https://']) {
     assert.ok(!src.includes(bad), `guide.js should not include ${bad}`);
   }
   const { GUIDE_PAGES } = require('../renderer/guide.js');
   assert.ok(Array.isArray(GUIDE_PAGES));
-  assert.equal(GUIDE_PAGES.length, 5);
+  assert.equal(GUIDE_PAGES.length, 6);
   assert.deepEqual(GUIDE_PAGES.map((p) => p.id), [
-    'basics', 'agents', 'stages', 'runners', 'safety',
+    'start', 'basics', 'agents', 'stages', 'runners', 'safety',
   ]);
   for (const page of GUIDE_PAGES) {
     assert.equal(typeof page.title, 'string');

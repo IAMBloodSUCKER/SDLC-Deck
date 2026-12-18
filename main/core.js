@@ -55,7 +55,11 @@ function isDirectory(p) {
 }
 
 function copyDirSync(src, dst) {
-  fs.mkdirSync(dst, { recursive: true });
+  try {
+    fs.mkdirSync(dst, { recursive: true });
+  } catch {
+    return;
+  }
   let entries;
   try {
     entries = fs.readdirSync(src);
@@ -71,8 +75,15 @@ function copyDirSync(src, dst) {
     } catch {
       continue;
     }
-    if (st.isDirectory()) copyDirSync(from, to);
-    else if (st.isFile()) fs.writeFileSync(to, fs.readFileSync(from));
+    try {
+      if (st.isDirectory()) copyDirSync(from, to);
+      else if (st.isFile()) {
+        if (fs.existsSync(to)) continue;
+        fs.writeFileSync(to, fs.readFileSync(from));
+      }
+    } catch {
+      // Best-effort; continue merging other entries.
+    }
   }
 }
 
@@ -80,7 +91,6 @@ function seedDir(source, target) {
   if (!source || !target) return;
   try {
     if (path.resolve(source) === path.resolve(target)) return;
-    if (isDirectory(target)) return;
     copyDirSync(source, target);
   } catch {
     // Seeding is best-effort; bundled sources remain available as fallback.
@@ -354,6 +364,20 @@ function createCore(options = {}) {
     return detectDir('templates', searchDirs) || null;
   }
 
+  function artifactTemplatesDir() {
+    const templatesDir = effectiveTemplatesDir();
+    if (templatesDir) {
+      const dir = path.join(templatesDir, 'artifacts');
+      if (isDirectory(dir)) return dir;
+    }
+    const detected = detectDir('templates', searchDirs);
+    if (detected) {
+      const dir = path.join(detected, 'artifacts');
+      if (isDirectory(dir)) return dir;
+    }
+    return null;
+  }
+
   function getPaths() {
     const promptsDir = effectivePromptsDir();
     const templatesDir = effectiveTemplatesDir();
@@ -537,6 +561,29 @@ function createCore(options = {}) {
         }
       } catch {
         // Missing or unreadable template still leaves the task directory created.
+      }
+    }
+
+    const artifactTemplates = artifactTemplatesDir();
+    if (artifactTemplates) {
+      let entries = [];
+      try {
+        entries = fs.readdirSync(artifactTemplates, { withFileTypes: true });
+      } catch {
+        entries = [];
+      }
+      for (const entry of entries) {
+        if (!entry.isFile()) continue;
+        const name = entry.name;
+        if (name === 'brief.md' || !ARTIFACT_WHITELIST.includes(name)) continue;
+        const target = path.join(taskDir, name);
+        if (fs.existsSync(target)) continue;
+        try {
+          const text = fs.readFileSync(path.join(artifactTemplates, name), 'utf8');
+          fs.writeFileSync(target, text.split('<TICKET>').join(id), 'utf8');
+        } catch {
+          // Best-effort per artifact.
+        }
       }
     }
 

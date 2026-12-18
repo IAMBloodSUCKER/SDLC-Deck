@@ -85,6 +85,22 @@ function isEmptyBrief(input) {
   return false;
 }
 
+function isPlaceholderArtifact(input) {
+  let text;
+  if (Buffer.isBuffer(input)) {
+    text = input.toString('utf8');
+  } else if (typeof input === 'string') {
+    text = input;
+  } else {
+    return true;
+  }
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  if (!text.trim()) return true;
+  if (text.includes('ЗАПОЛНИ')) return true;
+  if (text.includes('<TICKET>')) return true;
+  return false;
+}
+
 function detectReturn(verdict) {
   return RETURN_TARGET[verdict] || null;
 }
@@ -104,6 +120,7 @@ module.exports = {
   RETURN_TARGET,
   parseVerdict,
   isEmptyBrief,
+  isPlaceholderArtifact,
   detectReturn,
   isPositive,
   isNegative,

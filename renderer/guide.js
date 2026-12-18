@@ -2,6 +2,65 @@
 
 const GUIDE_PAGES = [
   {
+    id: 'start',
+    title: 'Как начать пользоваться',
+    blocks: [
+      {
+        type: 'p',
+        text: 'Скачайте актуальный релиз: в README на первой странице есть кнопка DOWNLOAD — она ведёт на вкладку последнего релиза GitHub Releases. Выберите файл для своей ОС: portable или установщик для Windows, AppImage для Linux, dmg для macOS.',
+      },
+      {
+        type: 'p',
+        text: 'Запустите приложение. Конфигурация и пользовательские копии промтов и шаблонов хранятся вне репозитория: в %APPDATA%\\sdlc-deck (Windows), ~/.config/sdlc-deck (Linux) или ~/Library/Application Support/sdlc-deck (macOS). Путь конфигурации можно переопределить переменной окружения SDLC_DECK_CONFIG.',
+      },
+      {
+        type: 'p',
+        text: 'Добавьте проект: в шапке откройте список «Проект» → «＋ Добавить проект…» или зайдите в Настройки → «Проекты и промты». Укажите папку проекта, внутри которой есть каталог task/ — задачи создаются в task/<ID>/.',
+      },
+      {
+        type: 'p',
+        text: 'Создайте задачу кнопкой «Новая задача»: введите идентификатор и выберите папку проекта. SDLC Deck заранее создаст все артефакты (brief.md, plan.md, plan-review.md, implementer-report.md, review-report.md, map-diff.md, requests.http, jira-log.md, final-review.md) из шаблонов templates/ и templates/artifacts/, подставив идентификатор вместо метки TICKET в угловых скобках.',
+      },
+      {
+        type: 'p',
+        text: 'Заполните brief.md, затем по очереди остальные артефакты. Этап считается выполненным только когда файл заполнен: пока в файле остался маркер ЗАПОЛНИ или метка TICKET в угловых скобках, артефакт считается незаполненным и вердикт из него не читается.',
+      },
+      {
+        type: 'p',
+        text: 'Выберите агента для этапов в Настройках (Zed или OpenCode), откройте задачу и нажимайте «Сделать» на текущем этапе — SDLC Deck соберёт промт и передаст его агенту. Подробное руководство по экранам и этапам открывается кнопкой «Руководство» в шапке.',
+      },
+      {
+        type: 'example',
+        text: 'Порядок этапов: бриф → план → ревью плана (вердикт ПЛАН ОК) → код → ревью кода (вердикт ГОТОВО) → карта проекта → финальное ревью (вердикт МОЖНО В MR) → MR. Негативный вердикт возвращает задачу на доработку.',
+      },
+      {
+        type: 'remember',
+        text: 'Если этап не запускается, проверьте, что в предыдущих артефактах убраны все маркеры ЗАПОЛНИ и в ревью проставлен вердикт из промта.',
+      },
+    ],
+    svg: `<svg viewBox="0 0 760 175" role="img" aria-label="Схема: скачать релиз, добавить проект, создать задачу, заполнить артефакты">
+  <rect class="g-box" x="15" y="35" width="160" height="80" rx="10"/>
+  <text class="g-caption" x="95" y="67" text-anchor="middle">Скачать релиз</text>
+  <text class="g-caption" x="95" y="91" text-anchor="middle">кнопка DOWNLOAD</text>
+  <line class="g-arrow" x1="175" y1="75" x2="196" y2="75"/>
+  <polygon class="g-arrowhead" points="205,75 195,69 195,81"/>
+  <rect class="g-box" x="205" y="35" width="160" height="80" rx="10"/>
+  <text class="g-caption" x="285" y="67" text-anchor="middle">Добавить проект</text>
+  <text class="g-caption" x="285" y="91" text-anchor="middle">папка с task/</text>
+  <line class="g-arrow" x1="365" y1="75" x2="386" y2="75"/>
+  <polygon class="g-arrowhead" points="395,75 385,69 385,81"/>
+  <rect class="g-box" x="395" y="35" width="160" height="80" rx="10"/>
+  <text class="g-caption" x="475" y="67" text-anchor="middle">Новая задача</text>
+  <text class="g-caption" x="475" y="91" text-anchor="middle">все 9 артефактов</text>
+  <line class="g-arrow" x1="555" y1="75" x2="576" y2="75"/>
+  <polygon class="g-arrowhead" points="585,75 575,69 575,81"/>
+  <rect class="g-box g-highlight" x="585" y="35" width="160" height="80" rx="10"/>
+  <text class="g-caption" x="665" y="67" text-anchor="middle">Заполнить файлы</text>
+  <text class="g-caption" x="665" y="91" text-anchor="middle">убрать ЗАПОЛНИ</text>
+  <text class="g-caption" x="380" y="155" text-anchor="middle">Кнопка DOWNLOAD в README ведёт на актуальный релиз GitHub Releases.</text>
+</svg>`,
+  },
+  {
     id: 'basics',
     title: 'Модель, токены и промт',
     blocks: [

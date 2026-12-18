@@ -7,6 +7,7 @@ const {
   VERDICTS,
   parseVerdict,
   isEmptyBrief,
+  isPlaceholderArtifact,
   detectReturn,
   isPositive,
   isNegative,
@@ -104,6 +105,32 @@ test('isEmptyBrief: real filled brief is not empty', () => {
   assert.equal(Buffer.byteLength(text, 'utf8') >= 200, true);
   assert.equal(isEmptyBrief(text), false);
   assert.equal(isEmptyBrief(Buffer.from(text, 'utf8')), false);
+});
+
+test('isPlaceholderArtifact: empty, malformed and non-text input is placeholder', () => {
+  assert.equal(isPlaceholderArtifact(''), true);
+  assert.equal(isPlaceholderArtifact('   \n\t '), true);
+  assert.equal(isPlaceholderArtifact('\uFEFF  '), true);
+  assert.equal(isPlaceholderArtifact(null), true);
+  assert.equal(isPlaceholderArtifact(undefined), true);
+  assert.equal(isPlaceholderArtifact(123), true);
+  assert.equal(isPlaceholderArtifact({}), true);
+});
+
+test('isPlaceholderArtifact: templates with fill markers are placeholder', () => {
+  assert.equal(isPlaceholderArtifact('# План\n\n<!-- ЗАПОЛНИ: опиши шаги -->'), true);
+  assert.equal(isPlaceholderArtifact('# План задачи <TICKET>'), true);
+  assert.equal(isPlaceholderArtifact(Buffer.from('ЗАПОЛНИ', 'utf8')), true);
+  assert.equal(isPlaceholderArtifact(Buffer.from('', 'utf8')), true);
+  assert.equal(isPlaceholderArtifact('\uFEFF# План\nЗАПОЛНИ'), true);
+  assert.equal(isPlaceholderArtifact('\uFEFF# План <TICKET>'), true);
+});
+
+test('isPlaceholderArtifact: filled text without markers is not placeholder', () => {
+  assert.equal(isPlaceholderArtifact('# План'), false);
+  assert.equal(isPlaceholderArtifact('короткий текст'), false);
+  assert.equal(isPlaceholderArtifact(Buffer.from('# План\n\n1. Шаг', 'utf8')), false);
+  assert.equal(isPlaceholderArtifact('\uFEFF# План\n1. Шаг'), false);
 });
 
 test('detectReturn and verdict classification', () => {

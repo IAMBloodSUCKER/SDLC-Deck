@@ -1,0 +1,14 @@
+### Запросы задачи <TICKET>
+
+# ЗАПОЛНИ: укажи реальные запросы для ручной проверки API.
+
+GET <URL>/health
+
+###
+
+POST <URL>/api
+Content-Type: application/json
+
+{
+  "key": "value"
+}

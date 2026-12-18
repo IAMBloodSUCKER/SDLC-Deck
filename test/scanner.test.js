@@ -45,6 +45,18 @@ function writeTicketFile(root, id, name, content) {
   fs.writeFileSync(path.join(dir, name), content, 'utf8');
 }
 
+function copyPrefilledTemplates(root, id) {
+  const ticketTemplates = path.join(__dirname, '..', 'templates');
+  const brief = fs.readFileSync(path.join(ticketTemplates, 'brief.md'), 'utf8');
+  writeTicketFile(root, id, 'brief.md', brief.split('<TICKET>').join(id));
+  const artifactsDir = path.join(ticketTemplates, 'artifacts');
+  for (const entry of fs.readdirSync(artifactsDir, { withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const text = fs.readFileSync(path.join(artifactsDir, entry.name), 'utf8');
+    writeTicketFile(root, id, entry.name, text.split('<TICKET>').join(id));
+  }
+}
+
 test('constants: whitelist and max size', () => {
   assert.equal(ARTIFACT_WHITELIST.length, 9);
   assert.equal(ARTIFACT_WHITELIST.length, Object.keys(ARTIFACT_KEYS).length);
@@ -316,6 +328,74 @@ test('buildTicket: negative code verdict returns to code and blocks map', () => 
     assert.equal(byId.map.status, 'blocked');
     assert.ok(byId.map.blockedBy.includes('нужен вердикт ГОТОВО'));
     assert.equal(ticket.currentStage, 'code');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('buildTicket: prefilled template artifacts are present but unfilled', () => {
+  const root = makeTempRoot();
+  try {
+    copyPrefilledTemplates(root, 'T-1');
+    const ticket = buildTicket(root, 'T-1');
+    assert.equal(ticket.currentStage, 'brief');
+    for (const stage of ticket.stages) {
+      assert.equal(stage.status, 'not_started', `${stage.id} should be not_started`);
+    }
+    for (const [key, value] of Object.entries(ticket.artifacts)) {
+      assert.equal(value.present, true, `${key} should be present`);
+      assert.equal(value.filled, false, `${key} should be unfilled`);
+    }
+    assert.equal(ticket.artifacts.plan.verdict, undefined);
+    assert.equal(ticket.artifacts.planReview.verdict, null);
+    assert.equal(ticket.artifacts.reviewReport.verdict, null);
+    assert.equal(ticket.artifacts.finalReview.verdict, undefined);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('buildTicket: placeholder plan-review blocks code and keeps plan-review ready', () => {
+  const root = makeTempRoot();
+  try {
+    writeTicketFile(root, 'T-1', 'brief.md', FILLED_BRIEF);
+    writeTicketFile(root, 'T-1', 'plan.md', '# План');
+    writeTicketFile(root, 'T-1', 'plan-review.md', '<!-- ЗАПОЛНИ -->\nВердикт: ПЛАН ОК\n');
+
+    const ticket = buildTicket(root, 'T-1');
+    const byId = Object.fromEntries(ticket.stages.map((s) => [s.id, s]));
+
+    assert.equal(byId['plan-review'].status, 'ready');
+    assert.equal(byId['plan-review'].verdict, null);
+    assert.equal(byId.code.status, 'blocked');
+    assert.equal(ticket.artifacts.planReview.present, true);
+    assert.equal(ticket.artifacts.planReview.filled, false);
+    assert.equal(ticket.artifacts.planReview.verdict, null);
+    assert.equal(ticket.currentStage, 'plan-review');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('buildTicket: placeholder final-review falls back to filled review-report verdict', () => {
+  const root = makeTempRoot();
+  try {
+    writeTicketFile(root, 'T-1', 'brief.md', FILLED_BRIEF);
+    writeTicketFile(root, 'T-1', 'plan.md', '# План');
+    writeTicketFile(root, 'T-1', 'plan-review.md', 'Вердикт: ПЛАН ОК');
+    writeTicketFile(root, 'T-1', 'implementer-report.md', '# Отчёт');
+    writeTicketFile(root, 'T-1', 'review-report.md', 'Вердикт: ГОТОВО\n\nДополнительно: МОЖНО В MR');
+    writeTicketFile(root, 'T-1', 'map-diff.md', 'diff');
+    writeTicketFile(root, 'T-1', 'final-review.md', '<!-- ЗАПОЛНИ -->\nВердикт: НЕЛЬЗЯ В MR\n');
+
+    const ticket = buildTicket(root, 'T-1');
+    const byId = Object.fromEntries(ticket.stages.map((s) => [s.id, s]));
+
+    assert.equal(ticket.artifacts.finalReview.present, true);
+    assert.equal(ticket.artifacts.finalReview.filled, false);
+    assert.equal(byId.final.verdict, 'МОЖНО В MR');
+    assert.equal(byId.mr.status, 'ready');
+    assert.equal(ticket.currentStage, 'mr');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

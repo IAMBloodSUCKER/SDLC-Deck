@@ -1314,6 +1314,10 @@
         body.appendChild(field('Папка проекта', rootSelect));
         body.appendChild(rootHint);
         body.appendChild(field('Шаблон брифа', templateSelect));
+        body.appendChild(make('div', {
+          className: 'hint',
+          text: 'Все артефакты задачи будут заранее созданы из шаблонов (brief.md и папка artifacts). Заполни бриф и замени маркеры ЗАПОЛНИ в остальных файлах.',
+        }));
         body.appendChild(errorEl);
 
         footer.appendChild(make('div', { className: 'spacer' }));
@@ -3156,7 +3160,7 @@
           section.appendChild(templatesEditor.resultEl);
           section.appendChild(make('div', {
             className: 'hint',
-            text: 'Если поле пустое, используется встроенная папка шаблонов (её можно менять). Ожидается шаблон brief.md.',
+            text: 'Если поле пустое, используется встроенная папка шаблонов (её можно менять). Ожидаются brief.md и папка artifacts/ со стартовыми шаблонами; маркер ЗАПОЛНИ означает, что артефакт ещё не заполнен.',
           }));
         }
 

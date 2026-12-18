@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { AppError } = require('./errors');
-const { parseVerdict, isEmptyBrief } = require('./verdict');
+const { parseVerdict, isEmptyBrief, isPlaceholderArtifact } = require('./verdict');
 const { computeStages } = require('./status');
 
 const TICKET_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
@@ -184,64 +184,73 @@ function buildTicket(root, id, options = {}) {
   const implementerText = readText('implementer-report.md');
   const reviewText = readText('review-report.md');
   const mapDiffText = readText('map-diff.md');
+  const requestsText = readText('requests.http');
+  const jiraLogText = readText('jira-log.md');
   const finalReviewText = readText('final-review.md');
 
-  const planVerdict = info['plan-review.md'].present ? parseVerdict(planReviewText, 'plan') : null;
-  const codeVerdict = info['review-report.md'].present ? parseVerdict(reviewText, 'code') : null;
+  const filled = {
+    brief: briefFilled,
+    plan: info['plan.md'].present && !isPlaceholderArtifact(planText),
+    planReview: info['plan-review.md'].present && !isPlaceholderArtifact(planReviewText),
+    requests: info['requests.http'].present && !isPlaceholderArtifact(requestsText),
+    implementerReport: info['implementer-report.md'].present && !isPlaceholderArtifact(implementerText),
+    reviewReport: info['review-report.md'].present && !isPlaceholderArtifact(reviewText),
+    mapDiff: info['map-diff.md'].present && !isPlaceholderArtifact(mapDiffText),
+    jiraLog: info['jira-log.md'].present && !isPlaceholderArtifact(jiraLogText),
+    finalReview: info['final-review.md'].present && !isPlaceholderArtifact(finalReviewText),
+  };
+
+  const planVerdict = filled.planReview ? parseVerdict(planReviewText, 'plan') : null;
+  const codeVerdict = filled.reviewReport ? parseVerdict(reviewText, 'code') : null;
   let finalVerdict = null;
-  if (info['final-review.md'].present) {
+  if (filled.finalReview) {
     finalVerdict = parseVerdict(finalReviewText, 'final');
-  } else if (info['review-report.md'].present) {
+  } else if (filled.reviewReport) {
     finalVerdict = parseVerdict(reviewText, 'final');
   }
 
-  // Prevent unused variable lint noise; these texts are read for potential future use.
-  void planText;
-  void implementerText;
-  void mapDiffText;
-
   const artifacts = {
     brief: info['brief.md'].present
-      ? { present: true, mtime: info['brief.md'].mtime, size: info['brief.md'].size, filled: briefFilled }
+      ? { present: true, mtime: info['brief.md'].mtime, size: info['brief.md'].size, filled: filled.brief }
       : { present: false, filled: false },
     plan: info['plan.md'].present
-      ? { present: true, mtime: info['plan.md'].mtime, size: info['plan.md'].size }
+      ? { present: true, mtime: info['plan.md'].mtime, size: info['plan.md'].size, filled: filled.plan }
       : { present: false },
     planReview: info['plan-review.md'].present
-      ? { present: true, mtime: info['plan-review.md'].mtime, size: info['plan-review.md'].size, verdict: planVerdict }
+      ? { present: true, mtime: info['plan-review.md'].mtime, size: info['plan-review.md'].size, filled: filled.planReview, verdict: planVerdict }
       : { present: false, verdict: null },
     requests: info['requests.http'].present
-      ? { present: true, mtime: info['requests.http'].mtime, size: info['requests.http'].size }
+      ? { present: true, mtime: info['requests.http'].mtime, size: info['requests.http'].size, filled: filled.requests }
       : { present: false },
     implementerReport: info['implementer-report.md'].present
-      ? { present: true, mtime: info['implementer-report.md'].mtime, size: info['implementer-report.md'].size }
+      ? { present: true, mtime: info['implementer-report.md'].mtime, size: info['implementer-report.md'].size, filled: filled.implementerReport }
       : { present: false },
     reviewReport: info['review-report.md'].present
-      ? { present: true, mtime: info['review-report.md'].mtime, size: info['review-report.md'].size, verdict: codeVerdict }
+      ? { present: true, mtime: info['review-report.md'].mtime, size: info['review-report.md'].size, filled: filled.reviewReport, verdict: codeVerdict }
       : { present: false, verdict: null },
     mapDiff: info['map-diff.md'].present
-      ? { present: true, mtime: info['map-diff.md'].mtime, size: info['map-diff.md'].size }
+      ? { present: true, mtime: info['map-diff.md'].mtime, size: info['map-diff.md'].size, filled: filled.mapDiff }
       : { present: false },
     jiraLog: info['jira-log.md'].present
-      ? { present: true, mtime: info['jira-log.md'].mtime, size: info['jira-log.md'].size }
+      ? { present: true, mtime: info['jira-log.md'].mtime, size: info['jira-log.md'].size, filled: filled.jiraLog }
       : { present: false },
     finalReview: info['final-review.md'].present
-      ? { present: true, mtime: info['final-review.md'].mtime, size: info['final-review.md'].size }
+      ? { present: true, mtime: info['final-review.md'].mtime, size: info['final-review.md'].size, filled: filled.finalReview }
       : { present: false },
   };
 
   const computed = computeStages({
-    briefFilled,
+    briefFilled: filled.brief,
     briefPresent: info['brief.md'].present,
-    planPresent: info['plan.md'].present,
-    planReviewPresent: info['plan-review.md'].present,
+    planPresent: filled.plan,
+    planReviewPresent: filled.planReview,
     planVerdict,
-    requestsPresent: info['requests.http'].present,
-    implementerReportPresent: info['implementer-report.md'].present,
-    reviewReportPresent: info['review-report.md'].present,
+    requestsPresent: filled.requests,
+    implementerReportPresent: filled.implementerReport,
+    reviewReportPresent: filled.reviewReport,
     codeVerdict,
-    mapDiffPresent: info['map-diff.md'].present,
-    finalReviewPresent: info['final-review.md'].present,
+    mapDiffPresent: filled.mapDiff,
+    finalReviewPresent: filled.finalReview,
     finalVerdict,
     activeStage,
   });
