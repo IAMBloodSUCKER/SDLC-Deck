@@ -130,7 +130,6 @@ function readGitLog({ root, ticket, spawn = childProcess.spawn, timeoutMs = 5000
       }
       done([]);
     }, typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : 5000);
-    if (timer && typeof timer.unref === 'function') timer.unref();
   });
 }
 
