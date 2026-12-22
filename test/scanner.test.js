@@ -58,7 +58,7 @@ function copyPrefilledTemplates(root, id) {
 }
 
 test('constants: whitelist and max size', () => {
-  assert.equal(ARTIFACT_WHITELIST.length, 9);
+  assert.equal(ARTIFACT_WHITELIST.length, 8);
   assert.equal(ARTIFACT_WHITELIST.length, Object.keys(ARTIFACT_KEYS).length);
   assert.equal(MAX_ARTIFACT_BYTES, 2 * 1024 * 1024);
   assert.ok(TICKET_RE instanceof RegExp);
@@ -89,6 +89,7 @@ test('validateArtifactName: rejects traversal, absolute, encoded and unknown nam
     '',
     null,
     'unknown.md',
+    'map-diff.md',
     '../brief.md',
     'a/brief.md',
     'a\\brief.md',
@@ -178,7 +179,7 @@ test('buildTicket: nonexistent ticket gives empty not_started ticket', () => {
     assert.equal(ticket.briefFirstLine, '');
     assert.equal(ticket.lastModified, null);
     assert.equal(ticket.currentStage, 'brief');
-    assert.equal(ticket.stages.length, 8);
+    assert.equal(ticket.stages.length, 7);
     assert.equal(ticket.stages[0].status, 'not_started');
     assert.equal(ticket.artifacts.brief.present, false);
     assert.equal(ticket.artifacts.brief.filled, false);
@@ -234,7 +235,6 @@ test('buildTicket: full positive flow ends with mr ready', () => {
     writeTicketFile(root, 'T-1', 'requests.http', 'GET http://localhost/health\n');
     writeTicketFile(root, 'T-1', 'implementer-report.md', '# Отчёт\n\nГотово.');
     writeTicketFile(root, 'T-1', 'review-report.md', '## Ревью кода\n\nВердикт: ГОТОВО\n');
-    writeTicketFile(root, 'T-1', 'map-diff.md', 'diff --git a b\n');
     writeTicketFile(root, 'T-1', 'final-review.md', '## Финал\n\nВердикт: МОЖНО В MR\n');
 
     const ticket = buildTicket(root, 'T-1');
@@ -248,7 +248,6 @@ test('buildTicket: full positive flow ends with mr ready', () => {
     assert.deepEqual(byId.code.artifacts, ['requests.http', 'implementer-report.md']);
     assert.equal(byId['code-review'].status, 'done');
     assert.equal(byId['code-review'].verdict, 'ГОТОВО');
-    assert.equal(byId.map.status, 'done');
     assert.equal(byId.final.status, 'done');
     assert.equal(byId.final.verdict, 'МОЖНО В MR');
     // mr is a manual stage: ready when final verdict is positive.
@@ -261,7 +260,6 @@ test('buildTicket: full positive flow ends with mr ready', () => {
     assert.equal(ticket.artifacts.finalReview.present, true);
     assert.equal(ticket.artifacts.requests.present, true);
     assert.equal(ticket.artifacts.implementerReport.present, true);
-    assert.equal(ticket.artifacts.mapDiff.present, true);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -275,7 +273,6 @@ test('buildTicket: finalVerdict falls back to review-report.md when final-review
     writeTicketFile(root, 'T-1', 'plan-review.md', 'Вердикт: ПЛАН ОК');
     writeTicketFile(root, 'T-1', 'implementer-report.md', '# Отчёт');
     writeTicketFile(root, 'T-1', 'review-report.md', 'Вердикт: ГОТОВО\n\nДополнительно: МОЖНО В MR');
-    writeTicketFile(root, 'T-1', 'map-diff.md', 'diff');
 
     const ticket = buildTicket(root, 'T-1');
     const byId = Object.fromEntries(ticket.stages.map((s) => [s.id, s]));
@@ -312,7 +309,7 @@ test('buildTicket: negative plan verdict returns to plan and blocks code', () =>
   }
 });
 
-test('buildTicket: negative code verdict returns to code and blocks map', () => {
+test('buildTicket: negative code verdict returns to code and blocks final', () => {
   const root = makeTempRoot();
   try {
     writeTicketFile(root, 'T-1', 'brief.md', FILLED_BRIEF);
@@ -325,8 +322,8 @@ test('buildTicket: negative code verdict returns to code and blocks map', () => 
     const byId = Object.fromEntries(ticket.stages.map((s) => [s.id, s]));
 
     assert.equal(byId['code-review'].status, 'returned');
-    assert.equal(byId.map.status, 'blocked');
-    assert.ok(byId.map.blockedBy.includes('нужен вердикт ГОТОВО'));
+    assert.equal(byId.final.status, 'blocked');
+    assert.ok(byId.final.blockedBy.includes('нужен вердикт ГОТОВО'));
     assert.equal(ticket.currentStage, 'code');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
@@ -342,7 +339,7 @@ test('buildTicket: prefilled brief is filled, other template artifacts remain un
     const byId = Object.fromEntries(ticket.stages.map((s) => [s.id, s]));
     assert.equal(byId.brief.status, 'done');
     assert.equal(byId.plan.status, 'ready');
-    for (const id of ['plan-review', 'code', 'code-review', 'map', 'final', 'mr']) {
+    for (const id of ['plan-review', 'code', 'code-review', 'final', 'mr']) {
       assert.equal(byId[id].status, 'not_started', `${id} should be not_started`);
     }
     for (const [key, value] of Object.entries(ticket.artifacts)) {
@@ -392,7 +389,6 @@ test('buildTicket: placeholder final-review falls back to filled review-report v
     writeTicketFile(root, 'T-1', 'plan-review.md', 'Вердикт: ПЛАН ОК');
     writeTicketFile(root, 'T-1', 'implementer-report.md', '# Отчёт');
     writeTicketFile(root, 'T-1', 'review-report.md', 'Вердикт: ГОТОВО\n\nДополнительно: МОЖНО В MR');
-    writeTicketFile(root, 'T-1', 'map-diff.md', 'diff');
     writeTicketFile(root, 'T-1', 'final-review.md', '<!-- ЗАПОЛНИ -->\nВердикт: НЕЛЬЗЯ В MR\n');
 
     const ticket = buildTicket(root, 'T-1');

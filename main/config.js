@@ -14,7 +14,6 @@ const DEFAULT_CONFIG = {
     'plan-review': 'opencode',
     code: 'zed',
     'code-review': 'opencode',
-    map: 'zed',
     final: 'opencode',
     mr: 'none',
   },

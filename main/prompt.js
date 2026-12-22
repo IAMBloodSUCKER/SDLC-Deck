@@ -15,8 +15,7 @@ const ECONOMY_INPUTS = {
   'plan-review': ['brief.md', 'plan.md'],
   code: ['brief.md', 'plan.md', 'plan-review.md'],
   'code-review': ['brief.md', 'plan.md', 'implementer-report.md', 'requests.http'],
-  map: ['review-report.md'],
-  final: ['brief.md', 'implementer-report.md', 'review-report.md', 'map-diff.md'],
+  final: ['brief.md', 'implementer-report.md', 'review-report.md'],
 };
 
 const ECONOMY_DIGEST_FILES = {
@@ -29,7 +28,6 @@ const ECONOMY_LIMITS = {
   'plan-review': 'ревью ≤ 40 строк, только замечания и вердикт',
   code: 'отчёт ≤ 60 строк, без пересказа плана',
   'code-review': 'ревью ≤ 40 строк, только замечания и вердикт',
-  map: 'map-diff ≤ 40 строк',
   final: 'финальное ревью ≤ 40 строк, только итог и вердикт',
 };
 

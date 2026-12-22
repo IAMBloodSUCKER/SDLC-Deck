@@ -18,7 +18,7 @@ function makeCore(overrides = {}) {
   const core = {};
   for (const name of [
     'getConfig', 'setConfig', 'agentsStatus', 'agentsCheck', 'listTickets', 'createTicket',
-    'getTicket', 'getArtifact', 'getHistory', 'override', 'openInZed', 'promptBuild',
+    'getTicket', 'getArtifact', 'saveArtifact', 'deleteTicket', 'getHistory', 'override', 'openInZed', 'promptBuild',
     'startRun', 'stopRun', 'getRun', 'activeRuns', 'getPaths', 'openFolder', 'writeClipboard',
     'selectDirectory', 'pathsCheck', 'testZedDelivery', 'confirmCalibration', 'getCalibration',
     'jiraStatus', 'jiraIssues', 'jiraIssue', 'jiraTransitions', 'jiraTransition', 'jiraComment',
@@ -33,11 +33,12 @@ async function invoke(handlers, channel, args) {
   return handlers[channel](args);
 }
 
-test('CHANNELS has exactly 35 expected channels in order', () => {
-  assert.equal(CHANNELS.length, 35);
+test('CHANNELS has exactly 37 expected channels in order', () => {
+  assert.equal(CHANNELS.length, 37);
   assert.deepEqual(CHANNELS, [
     'config:get', 'config:set', 'agents:status', 'agents:check', 'tickets:list',
-    'tickets:create', 'tickets:get', 'tickets:artifact', 'tickets:history',
+    'tickets:create', 'tickets:get', 'tickets:artifact', 'tickets:saveArtifact',
+    'tickets:delete', 'tickets:history',
     'tickets:override', 'tickets:openInZed', 'prompt:build', 'run:start', 'run:stop',
     'runs:get', 'runs:active', 'app:paths', 'app:openPath', 'clipboard:write', 'dialog:selectDirectory',
     'paths:check', 'zed:testDelivery', 'zed:confirmCalibration', 'zed:getCalibration',
@@ -69,6 +70,12 @@ test('handlers return core results directly for valid args', async () => {
   assert.deepEqual(await invoke(h, 'tickets:get', { id: 'T-1' }), { name: 'getTicket', args: [{ id: 'T-1' }] });
   assert.deepEqual(await invoke(h, 'tickets:artifact', { id: 'T-1', name: 'brief.md' }), {
     name: 'getArtifact', args: [{ id: 'T-1', name: 'brief.md' }],
+  });
+  assert.deepEqual(await invoke(h, 'tickets:saveArtifact', { id: 'T-1', name: 'brief.md', content: 'x' }), {
+    name: 'saveArtifact', args: [{ id: 'T-1', name: 'brief.md', content: 'x' }],
+  });
+  assert.deepEqual(await invoke(h, 'tickets:delete', { id: 'T-1' }), {
+    name: 'deleteTicket', args: [{ id: 'T-1' }],
   });
   assert.deepEqual(await invoke(h, 'tickets:history', { id: 'T-1' }), { name: 'getHistory', args: [{ id: 'T-1' }] });
   assert.deepEqual(await invoke(h, 'tickets:override', { id: 'T-1', stage: 'plan', status: 'done' }), {
@@ -197,6 +204,11 @@ test('IPC validation rejects invalid arguments', async () => {
   await expectInvalid('tickets:get', { id: 1 });
   await expectInvalid('tickets:artifact', { id: 'T-1' });
   await expectInvalid('tickets:artifact', { name: 'brief.md' });
+  await expectInvalid('tickets:saveArtifact', { id: 'T-1', name: 'brief.md' });
+  await expectInvalid('tickets:saveArtifact', { id: 'T-1', name: 'brief.md', content: 5 });
+  await expectInvalid('tickets:saveArtifact', { id: 1, name: 'brief.md', content: 'x' });
+  await expectInvalid('tickets:delete', {});
+  await expectInvalid('tickets:delete', { id: 1 });
   await expectInvalid('tickets:history', {});
   await expectInvalid('tickets:override', { id: 'T-1', stage: 'plan' });
   await expectInvalid('tickets:override', { id: 'T-1', stage: 'plan', status: 'done', note: 1 });
@@ -268,6 +280,8 @@ test('IPC enforces 2 MB limits on run:start, clipboard:write and tickets:create'
   assert.deepEqual(clipRes, { error: { code: 'prompt_too_large', message: 'Промт превышает допустимый размер 2 МБ.' } });
   const briefRes = await h['tickets:create']({ id: 'T-1', briefContent: BIG });
   assert.deepEqual(briefRes, { error: { code: 'brief_too_large', message: 'Бриф превышает допустимый размер 2 МБ.' } });
+  const artifactRes = await h['tickets:saveArtifact']({ id: 'T-1', name: 'brief.md', content: BIG });
+  assert.deepEqual(artifactRes, { error: { code: 'artifact_too_large', message: 'Артефакт превышает допустимый размер 2 МБ.' } });
   const okModel = await h['run:start']({ id: 'T-1', stage: 'plan', model: 'x'.repeat(200), timeoutSec: 86400 });
   assert.ok(!okModel.error);
   const okBig = await h['run:start']({ id: 'T-1', stage: 'plan', promptText: 'x'.repeat(2 * 1024 * 1024) });

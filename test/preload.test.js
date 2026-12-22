@@ -56,12 +56,12 @@ test('preload exposes api and only requires electron', () => {
   assert.equal(exposed[0].name, 'api');
   const api = exposed[0].value;
   assert.deepEqual(Object.keys(api).sort(), [
-    'agentsCheck', 'agentsStatus', 'appPaths', 'artifactRead', 'clipboardWrite',
+    'agentsCheck', 'agentsStatus', 'appPaths', 'artifactRead', 'artifactSave', 'clipboardWrite',
     'configGet', 'configSet', 'gitBranch', 'history', 'jiraComment', 'jiraIssue', 'jiraIssues',
     'jiraStatus', 'jiraTransition', 'jiraTransitions', 'onEvent', 'openFolder', 'openInZed',
     'override', 'pathsCheck', 'promptBuild', 'runStart', 'runStop', 'runsActive',
     'runsGet', 'selectDirectory', 'selectFiles', 'templateImport', 'templateRead',
-    'templateReveal', 'ticketsCreate', 'ticketsGet', 'ticketsList',
+    'templateReveal', 'ticketsCreate', 'ticketsDelete', 'ticketsGet', 'ticketsList',
     'zedConfirmCalibration', 'zedGetCalibration', 'zedTestDelivery',
   ].sort());
 });
@@ -87,6 +87,8 @@ test('preload maps every api method to a distinct channel covering CHANNELS', as
     ['runsGet', [{ runId: 'r-2' }], 'runs:get', [{ runId: 'r-2' }]],
     ['runsActive', [], 'runs:active', []],
     ['artifactRead', ['T-1', 'brief.md'], 'tickets:artifact', [{ id: 'T-1', name: 'brief.md' }]],
+    ['artifactSave', ['T-1', 'brief.md', 'text'], 'tickets:saveArtifact', [{ id: 'T-1', name: 'brief.md', content: 'text' }]],
+    ['ticketsDelete', ['T-1'], 'tickets:delete', [{ id: 'T-1' }]],
     ['history', ['T-1'], 'tickets:history', [{ id: 'T-1' }]],
     ['override', [{ id: 'T-1' }], 'tickets:override', [{ id: 'T-1' }]],
     ['appPaths', [], 'app:paths', []],

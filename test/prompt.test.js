@@ -221,7 +221,8 @@ test('buildPrompt economy: shorter inputs, digest and output limits', () => {
     assert.equal(built.promptText.includes('Экономия токенов:'), true);
     assert.equal(built.promptText.includes('Лимит вывода: финальное ревью ≤ 40 строк'), true);
     assert.equal(built.promptText.includes('- task/T-1/brief.md'), true);
-    assert.equal(built.promptText.includes('- task/T-1/map-diff.md'), true);
+    assert.equal(built.promptText.includes('- task/T-1/review-report.md'), true);
+    assert.equal(built.promptText.includes('- task/T-1/map-diff.md'), false);
     assert.equal(built.promptText.includes('- task/T-1/plan.md'), false);
     assert.equal(built.promptText.includes('- task/T-1/plan-review.md'), false);
     assert.equal(built.promptText.includes('Сжатая выжимка'), true);

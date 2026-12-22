@@ -54,7 +54,7 @@ test('createTicket: prefills brief and every artifact template without filling t
     const stageStatus = Object.fromEntries(ticket.stages.map((s) => [s.id, s.status]));
     assert.equal(stageStatus.brief, 'done');
     assert.equal(stageStatus.plan, 'ready');
-    for (const id of ['plan-review', 'code', 'code-review', 'map', 'final', 'mr']) {
+    for (const id of ['plan-review', 'code', 'code-review', 'final', 'mr']) {
       assert.equal(stageStatus[id], 'not_started', `${id} should be not_started`);
     }
     assert.equal(Object.keys(ticket.artifacts).length, ARTIFACT_WHITELIST.length);
@@ -66,6 +66,114 @@ test('createTicket: prefills brief and every artifact template without filling t
         assert.equal(value.filled, false, `${key} should be unfilled`);
       }
     }
+  } finally {
+    await core.shutdown();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test('saveArtifact: writes allowed artifact and validates input', async () => {
+  const dataDir = makeTempDir('sdlc-deck-core-art-');
+  const projectRoot = makeTempDir('sdlc-deck-core-art-project-');
+  const core = createCore({
+    configPath: path.join(dataDir, 'config.json'),
+    dataDir,
+    searchDirs: [ROOT],
+  });
+  try {
+    core.setConfig({ roots: [projectRoot] });
+    core.createTicket({ id: 'T-1', root: projectRoot });
+    const taskDir = path.join(projectRoot, 'task', 'T-1');
+
+    const saved = core.saveArtifact({ id: 'T-1', name: 'plan.md', content: '# План\n\n1. Шаг\n' });
+    assert.equal(saved.id, 'T-1');
+    assert.equal(saved.name, 'plan.md');
+    assert.equal(saved.content, '# План\n\n1. Шаг\n');
+    assert.equal(saved.size, Buffer.byteLength('# План\n\n1. Шаг\n', 'utf8'));
+    assert.equal(typeof saved.mtime, 'string');
+    assert.equal(fs.readFileSync(path.join(taskDir, 'plan.md'), 'utf8'), '# План\n\n1. Шаг\n');
+
+    assertCoreError(
+      () => core.saveArtifact({ id: 'T-1', name: 'map-diff.md', content: 'diff' }),
+      'invalid_artifact',
+    );
+    assertCoreError(
+      () => core.saveArtifact({ id: 'T-1', name: 'plan.md', content: 5 }),
+      'invalid_args',
+    );
+    assertCoreError(
+      () => core.saveArtifact({ id: 'T-1', name: 'plan.md', content: 'x'.repeat(2 * 1024 * 1024 + 1) }),
+      'artifact_too_large',
+    );
+    assertCoreError(
+      () => core.saveArtifact({ id: 'T-404', name: 'plan.md', content: 'x' }),
+      'ticket_not_found',
+    );
+    assert.equal(fs.readFileSync(path.join(taskDir, 'plan.md'), 'utf8'), '# План\n\n1. Шаг\n');
+  } finally {
+    await core.shutdown();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test('deleteTicket: removes task directory and reports missing tickets', async () => {
+  const dataDir = makeTempDir('sdlc-deck-core-del-');
+  const projectRoot = makeTempDir('sdlc-deck-core-del-project-');
+  const core = createCore({
+    configPath: path.join(dataDir, 'config.json'),
+    dataDir,
+    searchDirs: [ROOT],
+  });
+  try {
+    core.setConfig({ roots: [projectRoot] });
+    core.createTicket({ id: 'T-1', root: projectRoot });
+    core.createTicket({ id: 'T-2', root: projectRoot });
+    const taskDir = path.join(projectRoot, 'task', 'T-1');
+    assert.equal(fs.existsSync(taskDir), true);
+
+    const deleted = await core.deleteTicket({ id: 'T-1' });
+    assert.equal(deleted.ok, true);
+    assert.equal(deleted.id, 'T-1');
+    assert.equal(deleted.root, path.resolve(projectRoot));
+    assert.equal(deleted.taskDir, taskDir);
+    assert.equal(fs.existsSync(taskDir), false);
+    assert.equal(fs.existsSync(path.join(projectRoot, 'task', 'T-2')), true);
+
+    await assert.rejects(() => core.deleteTicket({ id: 'T-1' }), (err) => err && err.code === 'ticket_not_found');
+    await assert.rejects(() => core.deleteTicket({ id: '../bad' }), (err) => err && err.code === 'invalid_ticket');
+  } finally {
+    await core.shutdown();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test('ensureAllDirs: creates user dirs and task folders only for existing roots', async () => {
+  const dataDir = makeTempDir('sdlc-deck-core-dirs-');
+  const projectRoot = makeTempDir('sdlc-deck-core-dirs-project-');
+  const missingRoot = path.join(dataDir, 'missing-root');
+  const core = createCore({
+    configPath: path.join(dataDir, 'config.json'),
+    dataDir,
+    searchDirs: [ROOT],
+  });
+  try {
+    for (const dir of [
+      path.join(dataDir, 'tmp'),
+      path.join(dataDir, 'logs'),
+      path.join(dataDir, 'prompts'),
+      path.join(dataDir, 'templates'),
+      path.join(dataDir, 'templates', 'artifacts'),
+    ]) {
+      assert.equal(fs.existsSync(dir), true, `${dir} should exist`);
+      assert.equal(fs.statSync(dir).isDirectory(), true, `${dir} should be a directory`);
+    }
+    core.setConfig({ roots: [projectRoot, missingRoot] });
+    assert.equal(fs.statSync(path.join(projectRoot, 'task')).isDirectory(), true);
+    assert.equal(fs.existsSync(path.join(missingRoot, 'task')), false);
+    assert.equal(fs.existsSync(missingRoot), false);
   } finally {
     await core.shutdown();
     fs.rmSync(dataDir, { recursive: true, force: true });

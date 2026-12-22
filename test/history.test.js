@@ -112,13 +112,13 @@ test('getOverrides: keeps the last override per ticket and stage', () => {
     appendEvent(file, { type: 'other', ticket: 'T-1', stage: 'plan', status: 'done' });
     appendEvent(file, { type: 'override', ticket: 'T-1', stage: 'plan', status: 'blocked' });
     appendEvent(file, { type: 'override', ticket: 'T-1', stage: 'code', status: 'done' });
-    appendEvent(file, { type: 'override', ticket: 'T-2', stage: 'map', status: 'ready' });
+    appendEvent(file, { type: 'override', ticket: 'T-2', stage: 'final', status: 'ready' });
     appendEvent(file, { type: 'override', stage: 'plan', status: 'ready' });
 
     const overrides = getOverrides(file);
     assert.equal(overrides['T-1'].plan.status, 'blocked');
     assert.equal(overrides['T-1'].code.status, 'done');
-    assert.equal(overrides['T-2'].map.status, 'ready');
+    assert.equal(overrides['T-2'].final.status, 'ready');
     assert.deepEqual(Object.keys(overrides).sort(), ['T-1', 'T-2']);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

@@ -5,7 +5,7 @@
   // Constants
   // ---------------------------------------------------------------------------
 
-  const STAGE_ORDER = ['brief', 'plan', 'plan-review', 'code', 'code-review', 'map', 'final', 'mr'];
+  const STAGE_ORDER = ['brief', 'plan', 'plan-review', 'code', 'code-review', 'final', 'mr'];
 
   const STAGE_TITLES = {
     brief: 'Бриф',
@@ -13,7 +13,6 @@
     'plan-review': 'Ревью плана',
     code: 'Код',
     'code-review': 'Ревью кода',
-    map: 'Карта',
     final: 'Финал',
     mr: 'MR',
   };
@@ -24,13 +23,12 @@
     'plan-review': 'plan-reviewer',
     code: 'implementer',
     'code-review': 'sdd-reviewer',
-    map: 'map-keeper',
     final: 'final-reviewer',
     mr: 'human',
   };
 
   const MANUAL_STAGES = new Set(['brief', 'mr']);
-  const RUNNER_STAGES = ['plan', 'plan-review', 'code', 'code-review', 'map', 'final'];
+  const RUNNER_STAGES = ['plan', 'plan-review', 'code', 'code-review', 'final'];
 
   const RUNNER_LABELS = { zed: 'Zed', opencode: 'OpenCode', none: 'Не выбран', pipeline: 'Автопайплайн' };
 
@@ -58,7 +56,6 @@
     { name: 'plan-review.md', label: 'Ревью плана' },
     { name: 'implementer-report.md', label: 'Отчёт исполнителя' },
     { name: 'review-report.md', label: 'Ревью кода' },
-    { name: 'map-diff.md', label: 'Карта' },
     { name: 'requests.http', label: 'requests.http' },
     { name: 'jira-log.md', label: 'Jira-лог' },
     { name: 'final-review.md', label: 'Финал' },
@@ -70,7 +67,6 @@
     'plan-review.md': 'planReview',
     'implementer-report.md': 'implementerReport',
     'review-report.md': 'reviewReport',
-    'map-diff.md': 'mapDiff',
     'requests.http': 'requests',
     'jira-log.md': 'jiraLog',
     'final-review.md': 'finalReview',
@@ -112,7 +108,6 @@
     'plan-review': 'plan-reviewer.md',
     code: 'implementer.md',
     'code-review': 'sdd-reviewer.md',
-    map: 'map-keeper.md',
     final: 'final-reviewer.md',
   };
 
@@ -122,7 +117,6 @@
     'plan-review': 'opencode',
     code: 'zed',
     'code-review': 'opencode',
-    map: 'zed',
     final: 'opencode',
     mr: 'none',
   };
@@ -1141,6 +1135,175 @@
     }
   }
 
+  let cardContextMenu = null;
+
+  function closeCardContextMenu() {
+    if (!cardContextMenu) return;
+    const menu = cardContextMenu.el;
+    for (const off of cardContextMenu.cleanup) {
+      try {
+        off();
+      } catch (err) {
+        console.error(err);
+      }
+    }
+    cardContextMenu = null;
+    try {
+      menu.remove();
+    } catch (err) {
+      console.error(err);
+    }
+  }
+
+  function openCardContextMenu(x, y, ticket) {
+    closeCardContextMenu();
+    if (!ticket || typeof ticket.id !== 'string' || !ticket.id) return;
+    const menu = make('div', {
+      className: 'context-menu',
+      attrs: { role: 'menu' },
+      on: {
+        contextmenu: (evt) => {
+          evt.preventDefault();
+          evt.stopPropagation();
+        },
+      },
+    });
+    const item = (label, className, handler) => make('button', {
+      className: 'context-menu-item' + (className ? ' ' + className : ''),
+      attrs: { type: 'button', role: 'menuitem' },
+      text: label,
+      on: {
+        click: (evt) => {
+          evt.preventDefault();
+          evt.stopPropagation();
+          closeCardContextMenu();
+          handler();
+        },
+      },
+    });
+    menu.appendChild(item('Открыть', '', () => {
+      openTicketDetail(ticket.id).catch((err) => console.error(err));
+    }));
+    menu.appendChild(item('Редактировать бриф', '', () => {
+      openTicketDetail(ticket.id, { initialArtifact: 'brief.md', edit: true }).catch((err) => console.error(err));
+    }));
+    menu.appendChild(make('div', { className: 'context-menu-sep', attrs: { role: 'separator' } }));
+    menu.appendChild(item('Удалить задачу', 'context-menu-item-danger', () => {
+      deleteTicket(ticket.id).catch((err) => console.error(err));
+    }));
+    menu.style.left = '0px';
+    menu.style.top = '0px';
+    document.body.appendChild(menu);
+    const width = menu.offsetWidth || 0;
+    const height = menu.offsetHeight || 0;
+    const maxX = Math.max(0, window.innerWidth - width - 8);
+    const maxY = Math.max(0, window.innerHeight - height - 8);
+    const left = Math.min(Math.max(0, x), maxX);
+    const top = Math.min(Math.max(0, y), maxY);
+    menu.style.left = left + 'px';
+    menu.style.top = top + 'px';
+    const onMouseDown = (evt) => {
+      if (menu.contains(evt.target)) return;
+      closeCardContextMenu();
+    };
+    const onKeyDown = (evt) => {
+      if (evt.key === 'Escape') {
+        evt.preventDefault();
+        evt.stopPropagation();
+        closeCardContextMenu();
+      }
+    };
+    const onDismiss = () => closeCardContextMenu();
+    document.addEventListener('mousedown', onMouseDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('resize', onDismiss);
+    window.addEventListener('scroll', onDismiss, true);
+    cardContextMenu = {
+      el: menu,
+      cleanup: [
+        () => document.removeEventListener('mousedown', onMouseDown, true),
+        () => document.removeEventListener('keydown', onKeyDown, true),
+        () => window.removeEventListener('resize', onDismiss),
+        () => window.removeEventListener('scroll', onDismiss, true),
+      ],
+    };
+  }
+
+  async function deleteTicket(ticketId) {
+    const id = typeof ticketId === 'string' ? ticketId.trim() : '';
+    if (!id) return;
+    closeCardContextMenu();
+    const confirmed = await new Promise((resolve) => {
+      let settled = false;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      };
+      openModal({
+        title: 'Удаление задачи',
+        size: 'sm',
+        closeOnBackdrop: false,
+        onClose(reason) {
+          finish(reason === 'confirm');
+        },
+        build(ctx) {
+          ctx.body.appendChild(make('p', {
+            text: 'Удалить задачу ' + id + '? Папка задачи и все её артефакты будут удалены без возможности восстановления.',
+          }));
+          ctx.footer.appendChild(footerActions([
+            make('button', {
+              className: 'btn',
+              attrs: { type: 'button' },
+              text: 'Отмена',
+              on: { click: () => ctx.close('cancel') },
+            }),
+            make('button', {
+              className: 'btn btn-danger',
+              attrs: { type: 'button' },
+              text: 'Удалить',
+              on: { click: () => ctx.close('confirm') },
+            }),
+          ]));
+        },
+      });
+    });
+    if (!confirmed) return;
+    const res = await callApi('ticketsDelete', id);
+    if (!res.ok) {
+      showToast('Не удалось удалить задачу: ' + errorMessage(res.error), 'error');
+      return;
+    }
+    showToast('Задача ' + id + ' удалена.', 'ok');
+    const removedRuns = [];
+    for (const [runId, rec] of Object.entries(state.runsByRun || {})) {
+      if (isPlainObject(rec) && rec.ticket === id) removedRuns.push(runId);
+    }
+    for (const runId of removedRuns) {
+      delete state.runsByRun[runId];
+      delete state.logsByRun[runId];
+    }
+    if (Array.isArray(state.activeRuns)) {
+      state.activeRuns = state.activeRuns.filter((r) => !(isPlainObject(r) && r.ticket === id));
+    }
+    if (isPlainObject(state.pipelines)) delete state.pipelines[id];
+    if (state.detailId === id && state.detailEntry) {
+      try {
+        state.detailEntry.close('deleted');
+      } catch (err) {
+        console.error(err);
+      }
+    }
+    if (state.selectedTicketId === id) {
+      state.selectedTicketId = null;
+      state.selectedTicket = null;
+    }
+    refreshTickets()
+      .then(() => refreshActiveRuns())
+      .catch((err) => console.error(err));
+    renderBoard();
+  }
+
   function buildCard(ticket, stage) {
     void stage;
     const badges = [];
@@ -1168,6 +1331,11 @@
       },
       on: {
         click: open,
+        contextmenu: (evt) => {
+          evt.preventDefault();
+          evt.stopPropagation();
+          openCardContextMenu(evt.clientX, evt.clientY, ticket);
+        },
         keydown: (evt) => {
           if (evt.key === 'Enter' || evt.key === ' ' || evt.key === 'Spacebar') {
             evt.preventDefault();
@@ -1912,6 +2080,19 @@
 
     if (type === 'ticket-changed' || type === 'artifact-changed' || type === 'history-changed') {
       const id = evt.id;
+      if (type === 'ticket-changed' && evt.deleted === true) {
+        if (state.detailId === id && state.detailEntry) {
+          try {
+            state.detailEntry.close('deleted');
+          } catch (err) {
+            console.error(err);
+          }
+        }
+        schedule('ticketsRefresh', () => {
+          refreshTickets().then(() => refreshActiveRuns()).catch((err) => console.error(err));
+        }, 150);
+        return;
+      }
       if (type === 'artifact-changed' && state.detailId === id && typeof state.detailReloadArtifact === 'function') {
         try {
           state.detailReloadArtifact();
@@ -2057,7 +2238,7 @@
   // Ticket detail modal
   // ---------------------------------------------------------------------------
 
-  async function openTicketDetail(id) {
+  async function openTicketDetail(id, options) {
     const ticketId = typeof id === 'string' ? id.trim() : '';
     if (!ticketId) return;
     if (state.detailEntry && !state.detailEntry.closed) {
@@ -2068,7 +2249,7 @@
       }
     }
     const [ticketRes, historyRes, activeRes] = await Promise.all([
-      callApi('ticketsGet', { id: ticketId }),
+      callApi('ticketsGet', ticketId),
       callApi('history', ticketId),
       callApi('runsActive'),
     ]);
@@ -2085,14 +2266,21 @@
       applyActiveRuns(activeRes.data);
     }
     const historyData = historyRes.ok && Array.isArray(historyRes.data) ? historyRes.data : [];
-    createDetailModal(ticketId, ticketData, historyData);
+    createDetailModal(ticketId, ticketData, historyData, options);
   }
 
-  function createDetailModal(id, initialTicket, initialHistory) {
+  function createDetailModal(id, initialTicket, initialHistory, options) {
+    const opts = isPlainObject(options) ? options : {};
     let ticket = initialTicket;
     let historyData = Array.isArray(initialHistory) ? initialHistory.slice() : [];
     let selectedStage = STAGE_ORDER.includes(ticket.currentStage) ? ticket.currentStage : 'brief';
-    let selectedArtifact = 'brief.md';
+    let selectedArtifact = ARTIFACTS.some((item) => item.name === opts.initialArtifact)
+      ? opts.initialArtifact
+      : 'brief.md';
+    let editingArtifact = opts.edit === true;
+    let artifactEditDirty = false;
+    let artifactSaving = false;
+    let artifactEditorEl = null;
     let artifactState = { name: null, content: '', size: 0, mtime: null, loading: false, error: null };
     let runnerOverride = null;
     let overrideForm = { stage: selectedStage, status: 'ready', note: '' };
@@ -2489,6 +2677,35 @@
         }));
       }
       artifactToolbarEl.appendChild(make('div', { className: 'spacer' }));
+      if (editingArtifact) {
+        artifactToolbarEl.appendChild(make('span', {
+          className: 'artifact-meta',
+          text: 'Режим редактирования',
+        }));
+        artifactToolbarEl.appendChild(make('button', {
+          className: 'btn btn-sm',
+          attrs: { type: 'button' },
+          text: 'Отмена',
+          on: { click: () => cancelEditingArtifact() },
+        }));
+        artifactToolbarEl.appendChild(make('button', {
+          className: 'btn btn-sm btn-primary',
+          attrs: { type: 'button' },
+          text: 'Сохранить',
+          on: {
+            click: () => {
+              saveArtifactEdit().catch((err) => console.error(err));
+            },
+          },
+        }));
+        return;
+      }
+      artifactToolbarEl.appendChild(make('button', {
+        className: 'btn btn-sm',
+        attrs: { type: 'button' },
+        text: 'Редактировать',
+        on: { click: () => startEditingArtifact() },
+      }));
       artifactToolbarEl.appendChild(make('button', {
         className: 'btn btn-sm',
         attrs: { type: 'button' },
@@ -2499,6 +2716,66 @@
           },
         },
       }));
+    }
+
+    function startEditingArtifact() {
+      if (destroyed) return;
+      editingArtifact = true;
+      artifactEditDirty = false;
+      if (artifactEditorEl) {
+        const loaded = artifactState.name === selectedArtifact
+          && !artifactState.loading
+          && !artifactState.error
+          && typeof artifactState.content === 'string';
+        artifactEditorEl.value = loaded ? artifactState.content : '';
+      }
+      renderArtifactToolbar();
+      renderArtifactView();
+    }
+
+    function cancelEditingArtifact() {
+      if (destroyed) return;
+      editingArtifact = false;
+      artifactEditDirty = false;
+      if (artifactEditorEl) artifactEditorEl.value = '';
+      renderArtifactToolbar();
+      renderArtifactView();
+    }
+
+    async function saveArtifactEdit() {
+      if (destroyed || artifactSaving || !artifactEditorEl) return;
+      const value = artifactEditorEl.value;
+      artifactSaving = true;
+      artifactEditorEl.disabled = true;
+      const res = await callApi('artifactSave', ticket.id, selectedArtifact, value);
+      artifactSaving = false;
+      if (destroyed) return;
+      if (!res.ok) {
+        if (artifactEditorEl && editingArtifact) artifactEditorEl.disabled = false;
+        showToast('Не удалось сохранить артефакт: ' + errorMessage(res.error), 'error');
+        return;
+      }
+      const data = isPlainObject(res.data) ? res.data : {};
+      artifactState = {
+        name: typeof data.name === 'string' && data.name ? data.name : selectedArtifact,
+        content: typeof data.content === 'string' ? data.content : value,
+        size: isFiniteNum(data.size) ? data.size : 0,
+        mtime: data.mtime !== undefined ? data.mtime : null,
+        loading: false,
+        error: null,
+      };
+      editingArtifact = false;
+      artifactEditDirty = false;
+      if (artifactEditorEl) {
+        artifactEditorEl.value = '';
+        artifactEditorEl.disabled = true;
+      }
+      showToast('Артефакт сохранён.', 'ok');
+      renderArtifactToolbar();
+      renderArtifactView();
+      refreshDetailData(false)
+        .then(() => refreshTickets())
+        .catch((err) => console.error(err));
     }
 
     async function openInZedFile(ticketId, file) {
@@ -2515,6 +2792,19 @@
 
     function renderArtifactView() {
       if (!artifactViewEl || destroyed) return;
+      if (editingArtifact) {
+        artifactViewEl.classList.add('hidden');
+        if (artifactEditorEl) {
+          artifactEditorEl.disabled = false;
+          artifactEditorEl.classList.remove('hidden');
+        }
+        return;
+      }
+      artifactViewEl.classList.remove('hidden');
+      if (artifactEditorEl) {
+        artifactEditorEl.disabled = true;
+        artifactEditorEl.classList.add('hidden');
+      }
       if (artifactState.loading) {
         artifactViewEl.textContent = 'Загрузка…';
         return;
@@ -2540,6 +2830,11 @@
 
     function selectArtifact(name) {
       if (!ARTIFACTS.some((item) => item.name === name)) return;
+      if (editingArtifact && name !== selectedArtifact) {
+        editingArtifact = false;
+        artifactEditDirty = false;
+        if (artifactEditorEl) artifactEditorEl.value = '';
+      }
       selectedArtifact = name;
       renderTabs();
       if (artifactState.name === name && artifactState.loading) {
@@ -2592,6 +2887,9 @@
         };
       }
       if (!destroyed && artifactState.name === selectedArtifact) {
+        if (editingArtifact && artifactEditorEl && !artifactEditDirty) {
+          artifactEditorEl.value = artifactState.error ? '' : artifactState.content;
+        }
         renderArtifactToolbar();
         renderArtifactView();
       }
@@ -3152,7 +3450,7 @@
       if (destroyed) return;
       const ticketId = ticket.id;
       const [ticketRes, historyRes, activeRes] = await Promise.all([
-        callApi('ticketsGet', { id: ticketId }),
+        callApi('ticketsGet', ticketId),
         callApi('history', ticketId),
         callApi('runsActive'),
       ]);
@@ -3196,6 +3494,9 @@
       onClose() {
         destroyed = true;
         artifactRequestSeq += 1;
+        editingArtifact = false;
+        artifactEditDirty = false;
+        artifactSaving = false;
         cancelSchedule('detailRefresh');
         if (state.detailEntry === entry) {
           state.detailEntry = null;
@@ -3230,9 +3531,18 @@
         tabsEl = make('div', { className: 'tabs' });
         artifactToolbarEl = make('div', { className: 'artifact-toolbar' });
         artifactViewEl = make('pre', { className: 'artifact-view' });
+        artifactEditorEl = make('textarea', {
+          className: 'textarea artifact-editor',
+          attrs: { spellcheck: 'false', disabled: true },
+        });
+        artifactEditorEl.classList.add('hidden');
+        artifactEditorEl.addEventListener('input', () => {
+          artifactEditDirty = true;
+        });
         artifactsSection.appendChild(tabsEl);
         artifactsSection.appendChild(artifactToolbarEl);
         artifactsSection.appendChild(artifactViewEl);
+        artifactsSection.appendChild(artifactEditorEl);
         body.appendChild(artifactsSection);
 
         const runsSection = make('div', { className: 'detail-section' });
@@ -3275,6 +3585,16 @@
           on: {
             click: () => {
               openInZedFile(ticket.id, '').catch((err) => console.error(err));
+            },
+          },
+        }));
+        footer.appendChild(make('button', {
+          className: 'btn btn-danger',
+          attrs: { type: 'button' },
+          text: 'Удалить задачу',
+          on: {
+            click: () => {
+              deleteTicket(ticket.id).catch((err) => console.error(err));
             },
           },
         }));
@@ -3614,7 +3934,7 @@
           section.appendChild(promptsEditor.resultEl);
           section.appendChild(make('div', {
             className: 'hint',
-            text: 'Если поле пустое, используется встроенная папка промтов (её можно менять). Ожидаются файлы ролей: implementer.md, plan-reviewer.md, sdd-reviewer.md, map-keeper.md, final-reviewer.md.',
+            text: 'Если поле пустое, используется встроенная папка промтов (её можно менять). Ожидаются файлы ролей: implementer.md, plan-reviewer.md, sdd-reviewer.md, final-reviewer.md.',
           }));
 
           const defaultTemplatesDir = isPlainObject(state.paths) && typeof state.paths.templatesDir === 'string'

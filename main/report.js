@@ -282,13 +282,12 @@ function sanitizeComment(text) {
   return out.trim();
 }
 
-function buildAnalystComment({ ticket, implementerReport, changedFiles, requests, reviewReport, finalReview, mapDiff } = {}) {
+function buildAnalystComment({ ticket, implementerReport, changedFiles, requests, reviewReport, finalReview } = {}) {
   const id = typeof ticket === 'string' ? ticket : (ticket && ticket.id) || '';
 
   const files = uniqueStrings([
     ...(Array.isArray(changedFiles) ? changedFiles : []),
     ...extractChangedFiles(implementerReport),
-    ...extractChangedFiles(mapDiff),
   ]);
 
   const front = [];
@@ -375,7 +374,6 @@ function renderReport({
     requests: pick('requests', 'requestsHttp', 'requests.http'),
     implementerReport: pick('implementerReport', 'implementer-report'),
     reviewReport: pick('reviewReport', 'review-report'),
-    mapDiff: pick('mapDiff', 'map-diff'),
     finalReview: pick('finalReview', 'final-review'),
     jiraLog: pick('jiraLog', 'jira-log'),
   };
@@ -416,7 +414,6 @@ function renderReport({
     ['Код: отчёт исполнителя', texts.implementerReport, 20],
     ['Код: запросы', texts.requests, 20],
     ['Ревью кода', texts.reviewReport, 15],
-    ['Карта изменений', texts.mapDiff, 15],
     ['Финальное ревью', texts.finalReview, 15],
     ['Jira', texts.jiraLog, 8],
   ];
@@ -461,7 +458,6 @@ function renderReport({
     requests: reqList,
     reviewReport: texts.reviewReport,
     finalReview: texts.finalReview,
-    mapDiff: texts.mapDiff,
   });
 
   lines.push('## Комментарий для аналитика');

@@ -12,6 +12,8 @@ const CHANNELS = [
   'tickets:create',
   'tickets:get',
   'tickets:artifact',
+  'tickets:saveArtifact',
+  'tickets:delete',
   'tickets:history',
   'tickets:override',
   'tickets:openInZed',
@@ -130,6 +132,22 @@ function buildHandlers(core) {
         id: requireString(a.id),
         name: requireString(a.name),
       });
+    },
+
+    'tickets:saveArtifact': async (args) => {
+      const a = asArgsObject(args);
+      const id = requireString(a.id);
+      const name = requireString(a.name);
+      const content = requireString(a.content);
+      if (Buffer.byteLength(content, 'utf8') > MAX_PROMPT_BYTES) {
+        throw new AppError('artifact_too_large', 'Артефакт превышает допустимый размер 2 МБ.');
+      }
+      return core.saveArtifact({ id, name, content });
+    },
+
+    'tickets:delete': async (args) => {
+      const a = asArgsObject(args);
+      return core.deleteTicket({ id: requireString(a.id) });
     },
 
     'tickets:history': async (args) => {

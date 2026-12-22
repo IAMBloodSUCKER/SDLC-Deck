@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createPipeline, resolveNextStage } = require('../main/pipeline');
 
-const ALL_STAGES = ['brief', 'plan', 'plan-review', 'code', 'code-review', 'map', 'final', 'mr'];
+const ALL_STAGES = ['brief', 'plan', 'plan-review', 'code', 'code-review', 'final', 'mr'];
 
 function art(filled, mtime, verdict) {
   return {
@@ -29,7 +29,6 @@ function makeTicket(overrides = {}) {
       requests: art(false),
       implementerReport: art(false),
       reviewReport: art(false),
-      mapDiff: art(false),
       finalReview: art(false),
       jiraLog: art(false),
     },
@@ -92,7 +91,6 @@ const opencodeConfig = {
     'plan-review': 'opencode',
     code: 'opencode',
     'code-review': 'opencode',
-    map: 'opencode',
     final: 'opencode',
   },
 };
@@ -117,9 +115,6 @@ test('resolveNextStage handles brief_empty and linear progression', () => {
   assert.equal(resolveNextStage(ticket).stage, 'code-review');
 
   ticket.artifacts.reviewReport = art(true, '2026-01-01T00:04:00.000Z', 'ГОТОВО');
-  assert.equal(resolveNextStage(ticket).stage, 'map');
-
-  ticket.artifacts.mapDiff = art(true, '2026-01-01T00:05:00.000Z');
   assert.equal(resolveNextStage(ticket).stage, 'final');
 
   ticket.artifacts.finalReview = art(true, '2026-01-01T00:06:00.000Z');
@@ -150,14 +145,13 @@ test('resolveNextStage handles return verdicts and stale artifacts', () => {
 
   // code review ready but implementer newer => re-review
   codeTicket.artifacts.reviewReport = art(true, '2026-01-01T00:06:00.000Z', 'ГОТОВО');
-  codeTicket.artifacts.mapDiff = art(true, '2026-01-01T00:07:00.000Z');
   codeTicket.artifacts.finalReview = art(true, '2026-01-01T00:08:00.000Z');
   setStageVerdict(codeTicket, 'final', 'НЕЛЬЗЯ В MR');
   assert.equal(resolveNextStage(codeTicket).stage, 'code');
 
   setStageVerdict(codeTicket, 'final', 'МОЖНО В MR');
-  codeTicket.artifacts.mapDiff = art(true, '2026-01-01T00:09:00.000Z');
-  // map newer than final review => redo final
+  codeTicket.artifacts.finalReview = art(true, '2026-01-01T00:05:00.000Z');
+  // final review older than code review => redo final
   assert.equal(resolveNextStage(codeTicket).stage, 'final');
 });
 
@@ -180,8 +174,6 @@ test('pipeline passes all stages to mr, one ticket-scoped session per stage', as
           ticket.artifacts.implementerReport = art(true, t);
         } else if (args.stage === 'code-review') {
           ticket.artifacts.reviewReport = art(true, t, 'ГОТОВО');
-        } else if (args.stage === 'map') {
-          ticket.artifacts.mapDiff = art(true, t);
         } else if (args.stage === 'final') {
           ticket.artifacts.finalReview = art(true, t);
           setStageVerdict(ticket, 'final', 'МОЖНО В MR');
@@ -197,7 +189,7 @@ test('pipeline passes all stages to mr, one ticket-scoped session per stage', as
   assert.equal(result.status, 'done');
   assert.equal(result.ticket, 'T-1');
   assert.deepEqual(calls.map((c) => c.stage), [
-    'plan', 'plan-review', 'code', 'code-review', 'map', 'final',
+    'plan', 'plan-review', 'code', 'code-review', 'final',
   ]);
   for (const call of calls) {
     assert.equal(call.sessionScope, 'ticket');
@@ -216,7 +208,6 @@ test('pipeline retries a failed stage until it completes', async () => {
     'plan-review': () => { ticket.artifacts.planReview = art(true, '2026-02-01T01:02:00.000Z', 'ПЛАН ОК'); },
     code: () => { ticket.artifacts.implementerReport = art(true, '2026-02-01T01:03:00.000Z'); },
     'code-review': () => { ticket.artifacts.reviewReport = art(true, '2026-02-01T01:04:00.000Z', 'ГОТОВО'); },
-    map: () => { ticket.artifacts.mapDiff = art(true, '2026-02-01T01:05:00.000Z'); },
     final: () => {
       ticket.artifacts.finalReview = art(true, '2026-02-01T01:06:00.000Z');
       setStageVerdict(ticket, 'final', 'МОЖНО В MR');
@@ -311,7 +302,6 @@ test('pipeline reports done immediately when already at mr', async () => {
   ticket.artifacts.planReview = art(true, '2026-01-01T00:02:00.000Z', 'ПЛАН ОК');
   ticket.artifacts.implementerReport = art(true, '2026-01-01T00:03:00.000Z');
   ticket.artifacts.reviewReport = art(true, '2026-01-01T00:04:00.000Z', 'ГОТОВО');
-  ticket.artifacts.mapDiff = art(true, '2026-01-01T00:05:00.000Z');
   ticket.artifacts.finalReview = art(true, '2026-01-01T00:06:00.000Z');
   setStageVerdict(ticket, 'final', 'МОЖНО В MR');
   const { pipeline, regen } = makeHarness({ ticket, config: opencodeConfig });

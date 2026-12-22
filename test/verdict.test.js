@@ -137,7 +137,7 @@ test('detectReturn and verdict classification', () => {
   assert.equal(detectReturn('ПЕРЕДЕЛАТЬ'), 'plan');
   assert.equal(detectReturn('НА ДОРАБОТКУ'), 'code');
   assert.equal(detectReturn('НЕЛЬЗЯ В MR'), 'code');
-  assert.equal(detectReturn('ГОТОВО'), 'map');
+  assert.equal(detectReturn('ГОТОВО'), 'final');
   assert.equal(detectReturn('МОЖНО В MR'), 'mr');
   assert.equal(detectReturn('что-то'), null);
   assert.equal(isPositive('ПЛАН ОК'), true);

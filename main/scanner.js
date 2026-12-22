@@ -14,7 +14,6 @@ const ARTIFACT_WHITELIST = [
   'plan-review.md',
   'implementer-report.md',
   'review-report.md',
-  'map-diff.md',
   'requests.http',
   'jira-log.md',
   'final-review.md',
@@ -26,7 +25,6 @@ const ARTIFACT_KEYS = {
   'plan-review.md': 'planReview',
   'implementer-report.md': 'implementerReport',
   'review-report.md': 'reviewReport',
-  'map-diff.md': 'mapDiff',
   'requests.http': 'requests',
   'jira-log.md': 'jiraLog',
   'final-review.md': 'finalReview',
@@ -183,7 +181,6 @@ function buildTicket(root, id, options = {}) {
   const planReviewText = readText('plan-review.md');
   const implementerText = readText('implementer-report.md');
   const reviewText = readText('review-report.md');
-  const mapDiffText = readText('map-diff.md');
   const requestsText = readText('requests.http');
   const jiraLogText = readText('jira-log.md');
   const finalReviewText = readText('final-review.md');
@@ -195,7 +192,6 @@ function buildTicket(root, id, options = {}) {
     requests: info['requests.http'].present && !isPlaceholderArtifact(requestsText),
     implementerReport: info['implementer-report.md'].present && !isPlaceholderArtifact(implementerText),
     reviewReport: info['review-report.md'].present && !isPlaceholderArtifact(reviewText),
-    mapDiff: info['map-diff.md'].present && !isPlaceholderArtifact(mapDiffText),
     jiraLog: info['jira-log.md'].present && !isPlaceholderArtifact(jiraLogText),
     finalReview: info['final-review.md'].present && !isPlaceholderArtifact(finalReviewText),
   };
@@ -228,9 +224,6 @@ function buildTicket(root, id, options = {}) {
     reviewReport: info['review-report.md'].present
       ? { present: true, mtime: info['review-report.md'].mtime, size: info['review-report.md'].size, filled: filled.reviewReport, verdict: codeVerdict }
       : { present: false, verdict: null },
-    mapDiff: info['map-diff.md'].present
-      ? { present: true, mtime: info['map-diff.md'].mtime, size: info['map-diff.md'].size, filled: filled.mapDiff }
-      : { present: false },
     jiraLog: info['jira-log.md'].present
       ? { present: true, mtime: info['jira-log.md'].mtime, size: info['jira-log.md'].size, filled: filled.jiraLog }
       : { present: false },
@@ -249,7 +242,6 @@ function buildTicket(root, id, options = {}) {
     implementerReportPresent: filled.implementerReport,
     reviewReportPresent: filled.reviewReport,
     codeVerdict,
-    mapDiffPresent: filled.mapDiff,
     finalReviewPresent: filled.finalReview,
     finalVerdict,
     activeStage,

@@ -16,7 +16,7 @@ function read(rel) {
 test('package.json has expected metadata, scripts and dependencies', () => {
   const pkg = JSON.parse(read('package.json'));
   assert.equal(pkg.name, 'sdlc-deck');
-  assert.equal(pkg.version, '1.0.3');
+  assert.equal(pkg.version, '1.0.4');
   assert.equal(pkg.private, true);
   assert.equal(pkg.main, 'main/main.js');
   assert.equal(pkg.license, 'MIT');
@@ -98,7 +98,6 @@ test('prompts, templates and docs are present', () => {
     'implementer.md',
     'plan-reviewer.md',
     'sdd-reviewer.md',
-    'map-keeper.md',
     'final-reviewer.md',
   ];
   for (const role of roles) {
@@ -120,7 +119,6 @@ test('templates/artifacts provides placeholder templates for every non-brief art
     'final-review.md',
     'implementer-report.md',
     'jira-log.md',
-    'map-diff.md',
     'plan-review.md',
     'plan.md',
     'requests.http',

@@ -12,6 +12,7 @@ const {
   loadConfig,
   saveConfig,
   needsSetup,
+  ensureDir,
 } = require('./config');
 const {
   validateTicketId,
@@ -23,6 +24,9 @@ const {
   artifactPathFor,
   ARTIFACT_WHITELIST,
   ARTIFACT_KEYS,
+  safeTaskDir,
+  MAX_ARTIFACT_BYTES,
+  validateArtifactName,
 } = require('./scanner');
 const {
   MAX_PROMPT_BYTES,
@@ -236,6 +240,42 @@ function createCore(options = {}) {
   if (typeof config.templatesDir === 'string' && config.templatesDir.trim()) {
     migrateDefaultBrief(path.resolve(config.templatesDir.trim()), bundledTemplatesDir);
   }
+
+  function ensureAllDirs() {
+    const dirs = [
+      dataDir,
+      tmpDir,
+      logsDir,
+      userPromptsDir,
+      userTemplatesDir,
+      path.join(userTemplatesDir, 'artifacts'),
+    ];
+    if (configPath) dirs.push(path.dirname(configPath));
+    if (typeof config.promptsDir === 'string' && config.promptsDir.trim()) {
+      dirs.push(path.resolve(config.promptsDir.trim()));
+    }
+    if (typeof config.templatesDir === 'string' && config.templatesDir.trim()) {
+      const templatesDir = path.resolve(config.templatesDir.trim());
+      dirs.push(templatesDir, path.join(templatesDir, 'artifacts'));
+    }
+    for (const dir of dirs) {
+      try {
+        ensureDir(dir);
+      } catch {
+        // Best-effort; a missing data directory must not block startup.
+      }
+    }
+    for (const root of configuredRoots()) {
+      if (!isDirectory(root)) continue;
+      try {
+        ensureDir(path.join(root, 'task'));
+      } catch {
+        // Best-effort; project roots can be read-only.
+      }
+    }
+  }
+
+  ensureAllDirs();
 
   function getConfig() {
     return clone(config);
@@ -527,6 +567,7 @@ function createCore(options = {}) {
     }
     const saved = saveConfig({ configPath, config: candidate });
     config = clone(saved);
+    ensureAllDirs();
     agentsCache = computeAgentsStatus();
     emitEvent('agent-status', clone(agentsCache));
     restartWatchers();
@@ -999,6 +1040,83 @@ function createCore(options = {}) {
       throw new AppError('ticket_not_found', `Задача ${id} не найдена в настроенных корнях.`);
     }
     return readArtifact(root, id, a.name);
+  }
+
+  function saveArtifact(args = {}) {
+    const a = isPlainObject(args) ? args : {};
+    const id = a.id;
+    validateTicketId(id);
+    const name = validateArtifactName(a.name);
+    if (typeof a.content !== 'string') {
+      throw new AppError('invalid_args', 'Текст артефакта должен быть строкой.');
+    }
+    if (Buffer.byteLength(a.content, 'utf8') > MAX_ARTIFACT_BYTES) {
+      throw new AppError('artifact_too_large', 'Артефакт превышает допустимый размер 2 МБ.');
+    }
+    const root = findTicketRoot(configuredRoots(), id);
+    if (!root) {
+      throw new AppError('ticket_not_found', `Задача ${id} не найдена в настроенных корнях.`);
+    }
+    const filePath = artifactPathFor(root, id, name);
+    try {
+      fs.writeFileSync(filePath, a.content, 'utf8');
+    } catch {
+      throw new AppError('write_failed', 'Не удалось сохранить артефакт.');
+    }
+    const ticket = buildTicket(root, id, { activeStage: runner.activeStageForTicket(id) });
+    emitEvent('artifact-changed', { id, file: name });
+    emitEvent('ticket-changed', { id, currentStage: ticket.currentStage });
+    emitEvent('history-changed', { id });
+    async function tryRegenerate() {
+      try {
+        await regenerateReport(root, id, ticket);
+      } catch {
+        // Report regeneration is best-effort.
+      }
+    }
+    tryRegenerate();
+    restartWatchers();
+    return readArtifact(root, id, name);
+  }
+
+  async function deleteTicket(args = {}) {
+    const a = isPlainObject(args) ? args : {};
+    const id = a.id;
+    validateTicketId(id);
+    const root = findTicketRoot(configuredRoots(), id);
+    if (!root) {
+      throw new AppError('ticket_not_found', `Задача ${id} не найдена в настроенных корнях.`);
+    }
+    const taskDir = safeTaskDir(root, id);
+    for (const r of runner.activeRuns()) {
+      if (!r || r.ticket !== id) continue;
+      try {
+        await runner.stopRun(r.runId);
+      } catch {
+        // Stopping may fail if the run already finished.
+      }
+    }
+    if (pipeline.isRunning(id)) {
+      try {
+        await pipeline.stop(id);
+      } catch {
+        // ignore
+      }
+      try {
+        await pipeline.wait(id);
+      } catch {
+        // ignore
+      }
+    }
+    try {
+      fs.rmSync(taskDir, { recursive: true, force: true });
+    } catch {
+      throw new AppError('delete_failed', 'Не удалось удалить задачу.');
+    }
+    emitEvent('ticket-changed', { id, deleted: true });
+    emitEvent('history-changed', { id });
+    restartWatchers();
+    return { ok: true, id, root, taskDir };
   }
 
   async function getHistory(args = {}) {
@@ -1551,6 +1669,8 @@ function createCore(options = {}) {
     createTicket,
     getTicket,
     getArtifact,
+    saveArtifact,
+    deleteTicket,
     getHistory,
     override,
     promptBuild,

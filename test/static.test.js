@@ -25,15 +25,15 @@ test('index.html CSP matches main.js CSP', () => {
   assert.ok(metaMatch[1].includes("object-src 'none'"));
 });
 
-test('index.html has 8 stage columns in order with titles and card containers', () => {
+test('index.html has 7 stage columns in order with titles and card containers', () => {
   const html = read('renderer/index.html');
   const sections = [...html.matchAll(/<section class="column" data-stage="([^"]+)">[\s\S]*?<h2>([^<]+)<\/h2>/g)]
     .map((m) => ({ id: m[1], title: m[2].trim() }));
   assert.deepEqual(sections.map((s) => s.id), [
-    'brief', 'plan', 'plan-review', 'code', 'code-review', 'map', 'final', 'mr',
+    'brief', 'plan', 'plan-review', 'code', 'code-review', 'final', 'mr',
   ]);
   assert.deepEqual(sections.map((s) => s.title), [
-    'Бриф', 'План', 'Ревью плана', 'Код', 'Ревью кода', 'Карта', 'Финал', 'MR',
+    'Бриф', 'План', 'Ревью плана', 'Код', 'Ревью кода', 'Финал', 'MR',
   ]);
   for (const id of sections.map((s) => s.id)) {
     assert.ok(html.includes(`data-count="${id}"`), `count container for ${id}`);

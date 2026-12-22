@@ -11,12 +11,12 @@ const {
   computeStages,
 } = require('../main/status');
 
-test('8 stages in fixed order with roles and artifacts', () => {
+test('7 stages in fixed order with roles and artifacts', () => {
   assert.deepEqual(STAGE_IDS, [
     'brief', 'plan', 'plan-review', 'code',
-    'code-review', 'map', 'final', 'mr',
+    'code-review', 'final', 'mr',
   ]);
-  assert.equal(STAGES.length, 8);
+  assert.equal(STAGES.length, 7);
   const roles = Object.fromEntries(STAGES.map((s) => [s.id, s.role]));
   assert.deepEqual(roles, {
     brief: 'human',
@@ -24,7 +24,6 @@ test('8 stages in fixed order with roles and artifacts', () => {
     'plan-review': 'plan-reviewer',
     code: 'implementer',
     'code-review': 'sdd-reviewer',
-    map: 'map-keeper',
     final: 'final-reviewer',
     mr: 'human',
   });
@@ -46,7 +45,7 @@ test('verdictKindForStage', () => {
 
 test('empty facts: only brief is current, rest not_started', () => {
   const { stages, currentStage } = computeStages({});
-  assert.equal(stages.length, 8);
+  assert.equal(stages.length, 7);
   assert.equal(currentStage, 'brief');
   for (const s of stages) assert.equal(s.status, 'not_started');
 });
@@ -116,7 +115,7 @@ test('code stage done when implementer report present, artifacts listed', () => 
   assert.equal(r.currentStage, 'code-review');
 });
 
-test('code review verdict gates map and returns to code', () => {
+test('code review verdict gates final and returns to code', () => {
   const blocked = computeStages({
     briefFilled: true,
     planPresent: true,
@@ -151,10 +150,10 @@ test('code review verdict gates map and returns to code', () => {
     codeVerdict: 'ГОТОВО',
   });
   assert.equal(ok.stages[5].status, 'ready');
-  assert.equal(ok.currentStage, 'map');
+  assert.equal(ok.currentStage, 'final');
 });
 
-test('map, final, mr progression and final return', () => {
+test('final, mr progression and final return', () => {
   const base = {
     briefFilled: true,
     planPresent: true,
@@ -163,18 +162,16 @@ test('map, final, mr progression and final return', () => {
     implementerReportPresent: true,
     reviewReportPresent: true,
     codeVerdict: 'ГОТОВО',
-    mapDiffPresent: true,
   };
   const finalReady = computeStages(base);
-  assert.equal(finalReady.stages[5].status, 'done');
-  assert.equal(finalReady.stages[6].status, 'ready');
-  assert.equal(finalReady.stages[7].status, 'not_started');
+  assert.equal(finalReady.stages[5].status, 'ready');
+  assert.equal(finalReady.stages[6].status, 'not_started');
   assert.equal(finalReady.currentStage, 'final');
 
   const finalReturned = computeStages({ ...base, finalVerdict: 'НЕЛЬЗЯ В MR' });
-  assert.equal(finalReturned.stages[6].status, 'returned');
-  assert.equal(finalReturned.stages[7].status, 'blocked');
-  assert.deepEqual(finalReturned.stages[7].blockedBy, ['нужен вердикт МОЖНО В MR']);
+  assert.equal(finalReturned.stages[5].status, 'returned');
+  assert.equal(finalReturned.stages[6].status, 'blocked');
+  assert.deepEqual(finalReturned.stages[6].blockedBy, ['нужен вердикт МОЖНО В MR']);
   assert.equal(finalReturned.currentStage, 'code');
 
   const finalOk = computeStages({
@@ -182,9 +179,9 @@ test('map, final, mr progression and final return', () => {
     finalReviewPresent: true,
     finalVerdict: 'МОЖНО В MR',
   });
-  assert.equal(finalOk.stages[6].status, 'done');
-  assert.equal(finalOk.stages[7].status, 'ready');
-  assert.deepEqual(finalOk.stages[6].artifacts, ['final-review.md']);
+  assert.equal(finalOk.stages[5].status, 'done');
+  assert.equal(finalOk.stages[6].status, 'ready');
+  assert.deepEqual(finalOk.stages[5].artifacts, ['final-review.md']);
   assert.equal(finalOk.currentStage, 'mr');
 });
 
@@ -197,11 +194,10 @@ test('all stages done => currentStage mr', () => {
     implementerReportPresent: true,
     reviewReportPresent: true,
     codeVerdict: 'ГОТОВО',
-    mapDiffPresent: true,
     finalReviewPresent: true,
     finalVerdict: 'МОЖНО В MR',
   });
-  assert.equal(r.stages.slice(0, 7).every((s) => s.status === 'done'), true);
-  assert.equal(r.stages[7].status, 'ready');
+  assert.equal(r.stages.slice(0, 6).every((s) => s.status === 'done'), true);
+  assert.equal(r.stages[6].status, 'ready');
   assert.equal(r.currentStage, 'mr');
 });

@@ -44,14 +44,6 @@ const STAGES = [
     manual: false,
   },
   {
-    id: 'map',
-    title: 'Карта',
-    role: 'map-keeper',
-    inputs: ['review-report.md'],
-    outputs: ['map-diff.md'],
-    manual: false,
-  },
-  {
     id: 'final',
     title: 'Финал',
     role: 'final-reviewer',
@@ -61,7 +53,6 @@ const STAGES = [
       'plan-review.md',
       'implementer-report.md',
       'review-report.md',
-      'map-diff.md',
       'requests.http',
       'jira-log.md',
     ],
@@ -115,7 +106,6 @@ function computeStages(facts = {}) {
     implementerReportPresent = false,
     reviewReportPresent = false,
     codeVerdict = null,
-    mapDiffPresent = false,
     finalReviewPresent = false,
     finalVerdict = null,
     activeStage = null,
@@ -130,7 +120,6 @@ function computeStages(facts = {}) {
   if (requestsPresent) artifacts.code.push('requests.http');
   if (implementerReportPresent) artifacts.code.push('implementer-report.md');
   artifacts['code-review'] = reviewReportPresent ? ['review-report.md'] : [];
-  artifacts.map = mapDiffPresent ? ['map-diff.md'] : [];
   artifacts.final = finalReviewPresent ? ['final-review.md'] : [];
   artifacts.mr = [];
 
@@ -178,24 +167,20 @@ function computeStages(facts = {}) {
   else codeReviewStatus = running('code-review');
   stages.push(makeStage('code-review', codeReviewStatus, [], codeVerdict, artifacts['code-review']));
 
-  // map
-  let mapStatus;
-  let mapBlocked = [];
-  if (!reviewReportPresent) mapStatus = 'not_started';
-  else if (codeVerdict !== 'ГОТОВО') {
-    mapStatus = 'blocked';
-    mapBlocked = ['нужен вердикт ГОТОВО'];
-  } else if (mapDiffPresent) mapStatus = 'done';
-  else mapStatus = running('map');
-  stages.push(makeStage('map', mapStatus, mapBlocked, null, artifacts.map));
-
   // final
   const finalArtifactPresent = Boolean(finalReviewPresent) || finalVerdict !== null;
   let finalStatus;
-  if (!mapDiffPresent) finalStatus = 'not_started';
-  else if (finalArtifactPresent) finalStatus = finalVerdict === 'НЕЛЬЗЯ В MR' ? 'returned' : 'done';
-  else finalStatus = running('final');
-  stages.push(makeStage('final', finalStatus, [], finalVerdict, artifacts.final));
+  let finalBlocked = [];
+  if (!reviewReportPresent) finalStatus = 'not_started';
+  else if (codeVerdict !== 'ГОТОВО') {
+    finalStatus = 'blocked';
+    finalBlocked = ['нужен вердикт ГОТОВО'];
+  } else if (finalArtifactPresent) {
+    finalStatus = finalVerdict === 'НЕЛЬЗЯ В MR' ? 'returned' : 'done';
+  } else {
+    finalStatus = running('final');
+  }
+  stages.push(makeStage('final', finalStatus, finalBlocked, finalVerdict, artifacts.final));
 
   // mr
   let mrStatus;

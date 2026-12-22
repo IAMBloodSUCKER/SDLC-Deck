@@ -19,7 +19,7 @@ const GUIDE_PAGES = [
       },
       {
         type: 'p',
-        text: 'Создайте задачу кнопкой «Новая задача»: введите идентификатор и выберите папку проекта. SDLC Deck заранее создаст все артефакты (brief.md, plan.md, plan-review.md, implementer-report.md, review-report.md, map-diff.md, requests.http, jira-log.md, final-review.md) из шаблонов templates/ и templates/artifacts/, подставив идентификатор вместо метки TICKET в угловых скобках.',
+        text: 'Создайте задачу кнопкой «Новая задача»: введите идентификатор и выберите папку проекта. SDLC Deck заранее создаст все артефакты (brief.md, plan.md, plan-review.md, implementer-report.md, review-report.md, requests.http, jira-log.md, final-review.md) из шаблонов templates/ и templates/artifacts/, подставив идентификатор вместо метки TICKET в угловых скобках.',
       },
       {
         type: 'p',
@@ -31,7 +31,7 @@ const GUIDE_PAGES = [
       },
       {
         type: 'example',
-        text: 'Порядок этапов: бриф → план → ревью плана (вердикт ПЛАН ОК) → код → ревью кода (вердикт ГОТОВО) → карта проекта → финальное ревью (вердикт МОЖНО В MR) → MR. Негативный вердикт возвращает задачу на доработку.',
+        text: 'Порядок этапов: бриф → план → ревью плана (вердикт ПЛАН ОК) → код → ревью кода (вердикт ГОТОВО) → финальное ревью (вердикт МОЖНО В MR) → MR. Негативный вердикт возвращает задачу на доработку.',
       },
       {
         type: 'remember',
@@ -51,7 +51,7 @@ const GUIDE_PAGES = [
   <polygon class="g-arrowhead" points="395,75 385,69 385,81"/>
   <rect class="g-box" x="395" y="35" width="160" height="80" rx="10"/>
   <text class="g-caption" x="475" y="67" text-anchor="middle">Новая задача</text>
-  <text class="g-caption" x="475" y="91" text-anchor="middle">все 9 артефактов</text>
+  <text class="g-caption" x="475" y="91" text-anchor="middle">все 8 артефактов</text>
   <line class="g-arrow" x1="555" y1="75" x2="576" y2="75"/>
   <polygon class="g-arrowhead" points="585,75 575,69 575,81"/>
   <rect class="g-box g-highlight" x="585" y="35" width="160" height="80" rx="10"/>
@@ -117,7 +117,7 @@ const GUIDE_PAGES = [
       },
       {
         type: 'p',
-        text: 'В SDLC Deck роли закреплены за этапами: исполнитель (implementer) пишет план и код, ревьюер плана (plan-reviewer) проверяет план, ревьюер кода (sdd-reviewer) проверяет изменения, хранитель карты (map-keeper) обновляет карту проекта, финальный ревьюер (final-reviewer) выносит вердикт перед MR.',
+        text: 'В SDLC Deck роли закреплены за этапами: исполнитель (implementer) пишет план и код, ревьюер плана (plan-reviewer) проверяет план, ревьюер кода (sdd-reviewer) проверяет изменения, финальный ревьюер (final-reviewer) выносит вердикт перед MR.',
       },
       {
         type: 'p',
@@ -168,11 +168,11 @@ const GUIDE_PAGES = [
     blocks: [
       {
         type: 'p',
-        text: 'Восемь этапов идут по порядку: Бриф → План → Ревью плана → Код → Ревью кода → Карта → Финал → MR.',
+        text: 'Семь этапов идут по порядку: Бриф → План → Ревью плана → Код → Ревью кода → Финал → MR.',
       },
       {
         type: 'p',
-        text: 'Переходы закрыты воротами по вердиктам: после ревью плана нужен вердикт ПЛАН ОК, чтобы открылся этап Кода; после ревью кода — ГОТОВО, чтобы открылась Карта; после финального ревью — МОЖНО В MR, чтобы этап MR стал доступен.',
+        text: 'Переходы закрыты воротами по вердиктам: после ревью плана нужен вердикт ПЛАН ОК, чтобы открылся этап Кода; после ревью кода — ГОТОВО, чтобы открылся этап Финал; после финального ревью — МОЖНО В MR, чтобы этап MR стал доступен.',
       },
       {
         type: 'p',
@@ -191,7 +191,7 @@ const GUIDE_PAGES = [
         text: 'Статус задачи — это файлы на диске и вердикты в ревью-файлах. Скрытой базы данных нет.',
       },
     ],
-    svg: `<svg viewBox="0 0 760 310" role="img" aria-label="Схема восьми этапов: бриф, план, ревью плана, код, затем ревью кода, карта, финал и MR">
+    svg: `<svg viewBox="0 0 760 310" role="img" aria-label="Схема семи этапов: бриф, план, ревью плана, код, затем ревью кода, финал и MR">
   <rect class="g-box" x="20" y="20" width="150" height="64" rx="10"/>
   <text class="g-caption" x="95" y="47" text-anchor="middle">Бриф</text>
   <text class="g-caption" x="95" y="68" text-anchor="middle">человек</text>
@@ -215,12 +215,7 @@ const GUIDE_PAGES = [
   <rect class="g-box" x="20" y="172" width="150" height="64" rx="10"/>
   <text class="g-caption" x="95" y="199" text-anchor="middle">Ревью кода</text>
   <text class="g-caption" x="95" y="220" text-anchor="middle">sdd-reviewer</text>
-  <line class="g-arrow" x1="172" y1="204" x2="189" y2="204"/>
-  <polygon class="g-arrowhead" points="198,204 189,199 189,209"/>
-  <rect class="g-box" x="200" y="172" width="150" height="64" rx="10"/>
-  <text class="g-caption" x="275" y="199" text-anchor="middle">Карта</text>
-  <text class="g-caption" x="275" y="220" text-anchor="middle">map-keeper</text>
-  <line class="g-arrow" x1="352" y1="204" x2="369" y2="204"/>
+  <line class="g-arrow" x1="172" y1="204" x2="369" y2="204"/>
   <polygon class="g-arrowhead" points="378,204 369,199 369,209"/>
   <rect class="g-box" x="380" y="172" width="150" height="64" rx="10"/>
   <text class="g-caption" x="455" y="199" text-anchor="middle">Финал</text>
@@ -230,7 +225,7 @@ const GUIDE_PAGES = [
   <rect class="g-box" x="560" y="172" width="150" height="64" rx="10"/>
   <text class="g-caption" x="635" y="199" text-anchor="middle">MR</text>
   <text class="g-caption" x="635" y="220" text-anchor="middle">человек</text>
-  <text class="g-caption" x="380" y="268" text-anchor="middle">Ворота: ПЛАН ОК → Код · ГОТОВО → Карта · МОЖНО В MR → MR</text>
+  <text class="g-caption" x="380" y="268" text-anchor="middle">Ворота: ПЛАН ОК → Код · ГОТОВО → Финал · МОЖНО В MR → MR</text>
   <text class="g-caption" x="380" y="290" text-anchor="middle">Возвраты: ПЕРЕДЕЛАТЬ · НА ДОРАБОТКУ · НЕЛЬЗЯ В MR</text>
 </svg>`,
   },

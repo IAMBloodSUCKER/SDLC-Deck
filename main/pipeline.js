@@ -83,7 +83,6 @@ function resolveNextStage(ticket) {
   const implementerReport = artifacts.implementerReport;
   const requests = artifacts.requests;
   const reviewReport = artifacts.reviewReport;
-  const mapDiff = artifacts.mapDiff;
   const finalReview = artifacts.finalReview;
 
   if (!brief || !brief.filled) {
@@ -129,17 +128,9 @@ function resolveNextStage(ticket) {
     return { stage: 'code-review', code: null };
   }
 
-  const mapMs = artifactMs(mapDiff);
-  if (!mapDiff || !mapDiff.filled) {
-    return { stage: 'map', code: null };
-  }
-  if (reviewMs > mapMs) {
-    return { stage: 'map', code: null };
-  }
-
   const finalReviewArt = finalReview;
   const finalVerdict = stageVerdict(ticket, 'final');
-  const finalNewest = Math.max(mapMs, reviewMs, codeNewest);
+  const finalNewest = Math.max(reviewMs, codeNewest);
   const finalMs = artifactMs(finalReviewArt);
   if (!finalReviewArt || !finalReviewArt.filled) {
     return { stage: 'final', code: null };
