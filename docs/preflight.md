@@ -152,5 +152,5 @@ To read from stdin, append '-', e.g. 'ps axf | zed -'
 
 ## Доступные цели electron-builder
 
-- Локально (Windows): `portable` (цель релиза — `dist/sdlc-deck-1.0.2-portable.exe`), `nsis`; выполняется `npm run dist` / `npm run dist:win`. Требуется загрузка Electron/NSIS-инструментов electron-builder.
+- Локально (Windows): `portable` (цель релиза — `dist/sdlc-deck-1.0.3-portable.exe`), `nsis`; выполняется `npm run dist` / `npm run dist:win`. Требуется загрузка Electron/NSIS-инструментов electron-builder.
 - Кросс-платформенные цели `linux` (AppImage) и `mac` (dmg) описаны в `electron-builder.yml`, но локально на Windows не собираются; собираются в GitHub Actions на соответствующих раннерах (`ubuntu-latest`, `macos-latest`).
