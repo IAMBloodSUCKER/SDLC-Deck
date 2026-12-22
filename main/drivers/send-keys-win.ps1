@@ -180,12 +180,33 @@ try {
   if ($processNames.Count -eq 0) { $processNames = @('Zed', 'zed') }
 
   $target = $null
-  foreach ($name in $processNames) {
-    $procs = @(Get-Process -Name $name -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero })
-    if ($procs.Count -gt 0) {
-      $target = $procs[0]
-      break
+  for ($attempt = 0; $attempt -lt 30; $attempt++) {
+    $procs = @()
+    foreach ($name in $processNames) {
+      $found = @(Get-Process -Name $name -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero })
+      if ($found.Count -gt 0) { $procs += $found }
     }
+    if ($procs.Count -gt 0) {
+      $fgPid = [uint32]0
+      try {
+        [void][SdlcDeckNative]::GetWindowThreadProcessId([SdlcDeckNative]::GetForegroundWindow(), [ref]$fgPid)
+      } catch {
+        $fgPid = [uint32]0
+      }
+      if ($fgPid -ne 0) {
+        $fgProc = $procs | Where-Object { $_.Id -eq [int]$fgPid } | Select-Object -First 1
+        if ($null -ne $fgProc) { $target = $fgProc }
+      }
+      if ($null -eq $target) {
+        try {
+          $target = $procs | Sort-Object StartTime -Descending | Select-Object -First 1
+        } catch {
+          $target = $procs[0]
+        }
+      }
+      if ($null -ne $target) { break }
+    }
+    Start-Sleep -Milliseconds 300
   }
   if ($null -eq $target) {
     [Console]::Error.WriteLine('Zed window not found')
@@ -208,7 +229,8 @@ try {
   if ($focusWindow) {
     [void][SdlcDeckNative]::ShowWindow($handle, 5)
     [void][SdlcDeckNative]::BringWindowToTop($handle)
-    $fgThread = [SdlcDeckNative]::GetWindowThreadProcessId([SdlcDeckNative]::GetForegroundWindow(), [ref]$null)
+    $fgPidFocus = [uint32]0
+    $fgThread = [SdlcDeckNative]::GetWindowThreadProcessId([SdlcDeckNative]::GetForegroundWindow(), [ref]$fgPidFocus)
     $curThread = [SdlcDeckNative]::GetCurrentThreadId()
     try {
       [void][SdlcDeckNative]::AttachThreadInput($curThread, $fgThread, $true)

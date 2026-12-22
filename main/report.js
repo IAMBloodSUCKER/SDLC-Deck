@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { atomicWriteFile } = require('./sessions');
+const { safeTaskDir } = require('./scanner');
 const { parseVerdict, isPlaceholderArtifact } = require('./verdict');
 
 const STATUS_LABELS = {
@@ -484,6 +485,195 @@ function writeReport(root, id, content) {
   return { written: true, path: file };
 }
 
+function escapeHtml(value) {
+  return String(value === null || value === undefined ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function renderInline(text) {
+  const src = String(text === null || text === undefined ? '' : text);
+  const parts = src.split(/(`[^`]*`)/g);
+  return parts.map((part) => {
+    if (/^`[^`]*`$/.test(part)) {
+      return `<code>${escapeHtml(part.slice(1, -1))}</code>`;
+    }
+    return escapeHtml(part).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  }).join('');
+}
+
+function splitTableRow(line) {
+  let trimmed = String(line).trim();
+  if (trimmed.startsWith('|')) trimmed = trimmed.slice(1);
+  if (trimmed.endsWith('|') && !trimmed.endsWith('\\|')) trimmed = trimmed.slice(0, -1);
+  const cells = [];
+  let current = '';
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    if (ch === '\\' && trimmed[i + 1] === '|') {
+      current += '|';
+      i += 1;
+      continue;
+    }
+    if (ch === '|') {
+      cells.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function isTableSeparator(line) {
+  const trimmed = String(line).trim();
+  if (!trimmed.startsWith('|')) return false;
+  const cells = splitTableRow(trimmed);
+  return cells.length > 0 && cells.every((c) => /^:?-{3,}:?$/.test(c));
+}
+
+function markdownToHtml(markdown) {
+  const text = String(markdown === null || markdown === undefined ? '' : markdown)
+    .replace(/\r\n?/g, '\n');
+  const lines = text.split('\n');
+  const out = [];
+  let i = 0;
+  let paragraph = [];
+
+  const flushParagraph = () => {
+    if (!paragraph.length) return;
+    out.push(`<p>${paragraph.map(renderInline).join('<br>')}</p>`);
+    paragraph = [];
+  };
+
+  while (i < lines.length) {
+    const line = lines[i];
+
+    const fenceMatch = line.match(/^(`{3,})(.*)$/);
+    if (fenceMatch) {
+      flushParagraph();
+      const fence = fenceMatch[1];
+      const lang = fenceMatch[2].trim();
+      const codeLines = [];
+      i += 1;
+      while (i < lines.length) {
+        const closeMatch = lines[i].trim().match(/^(`{3,})$/);
+        if (closeMatch && closeMatch[1].length >= fence.length) {
+          i += 1;
+          break;
+        }
+        codeLines.push(lines[i]);
+        i += 1;
+      }
+      const langClass = /^[\w-]+$/.test(lang) ? ` class="language-${escapeHtml(lang)}"` : '';
+      out.push(`<pre><code${langClass}>${escapeHtml(codeLines.join('\n'))}</code></pre>`);
+      continue;
+    }
+
+    if (line.trim() === '') {
+      flushParagraph();
+      i += 1;
+      continue;
+    }
+
+    const headingMatch = line.match(/^(#{1,6})\s+(.*)$/);
+    if (headingMatch) {
+      flushParagraph();
+      const level = headingMatch[1].length;
+      out.push(`<h${level}>${renderInline(headingMatch[2].trim())}</h${level}>`);
+      i += 1;
+      continue;
+    }
+
+    if (line.trim().startsWith('|') && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
+      flushParagraph();
+      const headerCells = splitTableRow(line);
+      i += 2;
+      const bodyRows = [];
+      while (i < lines.length && lines[i].trim().startsWith('|')) {
+        bodyRows.push(splitTableRow(lines[i]));
+        i += 1;
+      }
+      let table = '<table><thead><tr>';
+      table += headerCells.map((c) => `<th>${renderInline(c)}</th>`).join('');
+      table += '</tr></thead><tbody>';
+      for (const row of bodyRows) {
+        table += '<tr>' + headerCells
+          .map((_, idx) => `<td>${renderInline(row[idx] !== undefined ? row[idx] : '')}</td>`)
+          .join('') + '</tr>';
+      }
+      table += '</tbody></table>';
+      out.push(table);
+      continue;
+    }
+
+    if (/^\s*[-*]\s+/.test(line)) {
+      flushParagraph();
+      const items = [];
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+        items.push(lines[i].replace(/^\s*[-*]\s+/, ''));
+        i += 1;
+      }
+      out.push('<ul>' + items.map((item) => `<li>${renderInline(item)}</li>`).join('') + '</ul>');
+      continue;
+    }
+
+    paragraph.push(line);
+    i += 1;
+  }
+
+  flushParagraph();
+  return out.join('\n');
+}
+
+const REPORT_CSS = `@page { size: A4; margin: 14mm; }
+* { box-sizing: border-box; }
+body { font-family: 'Segoe UI', Arial, sans-serif; font-size: 11pt; line-height: 1.45; color: #1b1f24; margin: 0; }
+h1 { font-size: 18pt; margin: 0 0 12px; }
+h2 { font-size: 14pt; margin: 18px 0 8px; border-bottom: 1px solid #d0d7de; padding-bottom: 4px; }
+h3 { font-size: 12pt; margin: 14px 0 6px; }
+p { margin: 6px 0; }
+ul { margin: 6px 0; padding-left: 20px; }
+code { font-family: Consolas, 'Courier New', monospace; font-size: 9.5pt; background: #f3f5f7; padding: 1px 4px; border-radius: 3px; }
+pre { background: #f3f5f7; border: 1px solid #d0d7de; border-radius: 4px; padding: 8px 10px; margin: 6px 0; white-space: pre-wrap; word-break: break-word; page-break-inside: avoid; }
+pre code { background: transparent; padding: 0; font-size: 9pt; }
+table { border-collapse: collapse; width: 100%; margin: 8px 0; font-size: 10pt; }
+th, td { border: 1px solid #b9c1c9; padding: 5px 8px; text-align: left; vertical-align: top; }
+th { background: #eef1f4; }
+tr { page-break-inside: avoid; }
+`;
+
+function renderReportHtml(params) {
+  const p = params && typeof params === 'object' ? params : {};
+  const markdown = renderReport(p);
+  const id = typeof p.ticket === 'string' ? p.ticket : (p.ticket && p.ticket.id) || 'Без ID';
+  const title = `Отчёт по задаче ${escapeHtml(id)}`;
+  return `<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>${title}</title>
+<style>
+${REPORT_CSS}</style>
+</head>
+<body>
+${markdownToHtml(markdown)}
+</body>
+</html>
+`;
+}
+
+function writeReportPdf(root, id, buffer) {
+  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+  const file = path.join(safeTaskDir(root, id), 'report.pdf');
+  atomicWriteFile(file, buf);
+  return { written: true, path: file };
+}
+
 module.exports = {
   parseHttpRequests,
   extractChangedFiles,
@@ -491,5 +681,8 @@ module.exports = {
   sanitizeComment,
   renderReport,
   writeReport,
+  markdownToHtml,
+  renderReportHtml,
+  writeReportPdf,
   STATUS_LABELS,
 };

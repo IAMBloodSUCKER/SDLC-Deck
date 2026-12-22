@@ -19,7 +19,7 @@ function makeCore(overrides = {}) {
   for (const name of [
     'getConfig', 'setConfig', 'agentsStatus', 'agentsCheck', 'listTickets', 'createTicket',
     'getTicket', 'getArtifact', 'saveArtifact', 'deleteTicket', 'getHistory', 'override', 'openInZed', 'promptBuild',
-    'startRun', 'stopRun', 'getRun', 'activeRuns', 'getPaths', 'openFolder', 'writeClipboard',
+    'startRun', 'stopRun', 'getRun', 'activeRuns', 'getPaths', 'openFolder', 'openReport', 'writeClipboard',
     'selectDirectory', 'pathsCheck', 'testZedDelivery', 'confirmCalibration', 'getCalibration',
     'jiraStatus', 'jiraIssues', 'jiraIssue', 'jiraTransitions', 'jiraTransition', 'jiraComment',
     'projectBranch', 'readTemplate', 'revealTemplate', 'importTemplate', 'selectFiles',
@@ -123,6 +123,7 @@ test('handlers return core results directly for valid args', async () => {
   assert.deepEqual(await invoke(h, 'app:paths'), { name: 'getPaths', args: [] });
   assert.deepEqual(await invoke(h, 'app:openPath', { kind: 'prompts' }), { name: 'openFolder', args: [{ kind: 'prompts' }] });
   assert.deepEqual(await invoke(h, 'app:openPath', { kind: 'templates' }), { name: 'openFolder', args: [{ kind: 'templates' }] });
+  assert.deepEqual(await invoke(h, 'app:openPath', { kind: 'report', id: 'T-1' }), { name: 'openReport', args: [{ id: 'T-1' }] });
   assert.deepEqual(await invoke(h, 'clipboard:write', 'text'), { name: 'writeClipboard', args: ['text'] });
   assert.deepEqual(await invoke(h, 'clipboard:write', { text: 'text' }), { name: 'writeClipboard', args: ['text'] });
   assert.deepEqual(await invoke(h, 'dialog:selectDirectory'), { name: 'selectDirectory', args: [{}] });
@@ -244,6 +245,9 @@ test('IPC validation rejects invalid arguments', async () => {
   await expectInvalid('app:openPath', {});
   await expectInvalid('app:openPath', { kind: 5 });
   await expectInvalid('app:openPath', { kind: 'x' });
+  await expectInvalid('app:openPath', { kind: 'report' });
+  await expectInvalid('app:openPath', { kind: 'report', id: 5 });
+  await expectInvalid('app:openPath', { kind: 'report', id: '   ' });
   await expectInvalid('paths:check', {});
   await expectInvalid('paths:check', { path: '   ' }, 'Некорректный путь.');
   await expectInvalid('paths:check', { path: 5 }, 'Некорректный путь.');

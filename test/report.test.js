@@ -12,6 +12,9 @@ const {
   sanitizeComment,
   renderReport,
   writeReport,
+  markdownToHtml,
+  renderReportHtml,
+  writeReportPdf,
   STATUS_LABELS,
 } = require('../main/report');
 
@@ -211,6 +214,80 @@ test('writeReport writes task/<id>/report.md and skips identical content', () =>
     const third = writeReport(root, 'T-9', '# Отчёт 2\n');
     assert.equal(third.written, true);
     assert.equal(fs.readFileSync(third.path, 'utf8'), '# Отчёт 2\n');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('markdownToHtml renders headings, lists, tables, fenced code and inline formatting', () => {
+  const src = [
+    '# Заголовок',
+    '## Подзаголовок',
+    '',
+    '- первый',
+    '- второй',
+    '',
+    '| Этап | Статус |',
+    '| --- | :---: |',
+    '| A \\| B | готово |',
+    '',
+    '````js',
+    '<script>alert(1)</script>',
+    '````',
+    '',
+    'Текст с `code` и **bold**.',
+  ].join('\n');
+  const html = markdownToHtml(src);
+  assert.ok(html.includes('<h1>Заголовок</h1>'));
+  assert.ok(html.includes('<h2>Подзаголовок</h2>'));
+  assert.ok(html.includes('<ul>'));
+  assert.ok(html.includes('<li>первый</li>'));
+  assert.ok(html.includes('<li>второй</li>'));
+  assert.ok(html.includes('<table>'));
+  assert.ok(html.includes('<th>Этап</th>'));
+  assert.ok(html.includes('A | B'));
+  assert.ok(html.includes('class="language-js"'));
+  assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  assert.ok(!html.includes('<script>'));
+  assert.ok(html.includes('<code>code</code>'));
+  assert.ok(html.includes('<strong>bold</strong>'));
+});
+
+test('renderReportHtml builds standalone HTML report with escaped data', () => {
+  const html = renderReportHtml({
+    ticket: 'T-7',
+    stages: [
+      { id: 'brief', title: 'Бриф <b>', status: 'done' },
+      { id: 'code', title: 'Код', status: 'returned', verdict: 'X<Y' },
+    ],
+    artifactsTexts: { brief: 'Текст <тег> & ' },
+    branch: 'main',
+    date: '2026-01-01',
+  });
+  assert.ok(html.startsWith('<!DOCTYPE html>'));
+  assert.ok(html.includes('Отчёт по задаче T-7'));
+  assert.ok(html.includes('<table>'));
+  assert.ok(html.includes('&lt;b&gt;'));
+  assert.ok(html.includes('X&lt;Y'));
+  assert.ok(html.includes('Текст &lt;тег&gt; &amp;'));
+});
+
+test('writeReportPdf writes task/<id>/report.pdf and rewrites content', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sdlc-report-'));
+  try {
+    const buf = Buffer.from('%PDF-1.4\n%test\n');
+    const first = writeReportPdf(root, 'T-1', buf);
+    assert.equal(first.written, true);
+    assert.equal(first.path, path.join(root, 'task', 'T-1', 'report.pdf'));
+    assert.deepEqual(fs.readFileSync(first.path), buf);
+
+    const second = writeReportPdf(root, 'T-1', buf);
+    assert.equal(second.written, true);
+    assert.equal(second.path, first.path);
+
+    const third = writeReportPdf(root, 'T-1', Buffer.from('%PDF-1.4\n%v2\n'));
+    assert.equal(third.written, true);
+    assert.deepEqual(fs.readFileSync(third.path), Buffer.from('%PDF-1.4\n%v2\n'));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

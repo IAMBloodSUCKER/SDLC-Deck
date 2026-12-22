@@ -2365,11 +2365,27 @@
         true
       ));
       if (typeof ticket.taskDir === 'string' && ticket.taskDir) {
-        summaryEl.appendChild(row(
-          'Отчёт:',
-          'task/' + (ticket.id || id) + '/report.md',
-          true
-        ));
+        const ticketId = ticket.id || id;
+        const reportRow = make('div', {
+          className: 'ticket-summary-row',
+          children: [
+            make('span', { text: 'Отчёт:' }),
+            make('span', { className: 'mono', text: 'task/' + ticketId + '/report.pdf' }),
+            make('button', {
+              className: 'btn btn-sm',
+              attrs: { type: 'button' },
+              text: 'Открыть PDF',
+              on: {
+                click: () => {
+                  callApi('openReport', ticketId).then((res) => {
+                    if (!res.ok) showToast('Не удалось открыть PDF: ' + errorMessage(res.error), 'error');
+                  }).catch((err) => console.error(err));
+                },
+              },
+            }),
+          ],
+        });
+        summaryEl.appendChild(reportRow);
       }
       summaryEl.appendChild(row(
         'Бриф:',

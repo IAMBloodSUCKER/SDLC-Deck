@@ -1,5 +1,6 @@
 'use strict';
 
+const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const { app, BrowserWindow, ipcMain, dialog, session, shell } = require('electron');
@@ -143,6 +144,42 @@ app.whenReady().then(() => {
     return [];
   };
 
+  const renderPdf = async (html) => {
+    const tmpDir = path.join(dataDir, 'tmp');
+    fs.mkdirSync(tmpDir, { recursive: true });
+    const tmpHtml = path.join(tmpDir, `report-${Date.now()}-${Math.floor(Math.random() * 1e6)}.html`);
+    fs.writeFileSync(tmpHtml, html, 'utf8');
+    const win = new BrowserWindow({
+      show: false,
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        webSecurity: true,
+      },
+    });
+    try {
+      win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      await win.loadFile(tmpHtml);
+      return await win.webContents.printToPDF({
+        printBackground: true,
+        pageSize: 'A4',
+        preferCSSPageSize: true,
+      });
+    } finally {
+      try {
+        if (!win.isDestroyed()) win.destroy();
+      } catch {
+        // ignore
+      }
+      try {
+        fs.unlinkSync(tmpHtml);
+      } catch {
+        // ignore
+      }
+    }
+  };
+
   core = createCore({
     configPath,
     dataDir,
@@ -151,6 +188,7 @@ app.whenReady().then(() => {
     watch: true,
     selectDirectory,
     selectFiles,
+    renderPdf,
     openPath: (target) => shell.openPath(target),
     revealPath: (target) => {
       shell.showItemInFolder(target);

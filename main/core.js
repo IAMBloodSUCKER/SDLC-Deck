@@ -40,7 +40,7 @@ const { createSessionsStore } = require('./sessions');
 const { createStateStore } = require('./state');
 const { createRunner } = require('./runner');
 const { createPipeline } = require('./pipeline');
-const { renderReport, writeReport } = require('./report');
+const { renderReport, renderReportHtml, writeReport, writeReportPdf } = require('./report');
 const zedModule = require('./runners/zed');
 const opencodeModule = require('./runners/opencode');
 const clipboardModule = require('./runners/clipboard');
@@ -206,6 +206,9 @@ function createCore(options = {}) {
   const selectFilesFn = typeof opts.selectFiles === 'function'
     ? opts.selectFiles
     : (typeof deps.selectFiles === 'function' ? deps.selectFiles : null);
+  const renderPdfFn = typeof opts.renderPdf === 'function'
+    ? opts.renderPdf
+    : (typeof deps.renderPdf === 'function' ? deps.renderPdf : null);
 
   // ---------------------------------------------------------------------------
   // Event bus
@@ -474,14 +477,34 @@ function createCore(options = {}) {
           t = null;
         }
       }
-      const content = renderReport({
+      const reportParams = {
         ticket: t || id,
         stages: t && Array.isArray(t.stages) ? t.stages : [],
         artifactsTexts: texts,
         branch,
         date: new Date().toISOString().slice(0, 10),
-      });
-      return writeReport(root, id, content);
+      };
+      const content = renderReport(reportParams);
+      const res = writeReport(root, id, content);
+      if (typeof renderPdfFn !== 'function') {
+        return { ...res, pdfPath: null, pdfWritten: false, pdfError: 'unavailable' };
+      }
+      try {
+        const html = renderReportHtml(reportParams);
+        const pdf = await renderPdfFn(html);
+        if (!Buffer.isBuffer(pdf) && !(pdf instanceof Uint8Array)) {
+          throw new Error('PDF renderer returned no data');
+        }
+        const pdfRes = writeReportPdf(root, id, Buffer.from(pdf));
+        return { ...res, pdfPath: pdfRes.path, pdfWritten: pdfRes.written, pdfError: null };
+      } catch (err) {
+        return {
+          ...res,
+          pdfPath: null,
+          pdfWritten: false,
+          pdfError: err && err.message ? err.message : String(err),
+        };
+      }
     } catch {
       return null;
     }
@@ -1331,6 +1354,43 @@ function createCore(options = {}) {
     return { ok: true, path: target };
   }
 
+  async function openReport(args = {}) {
+    const a = isPlainObject(args) ? args : {};
+    const id = a.id;
+    validateTicketId(id);
+    const root = findTicketRoot(configuredRoots(), id);
+    if (!root) {
+      throw new AppError('ticket_not_found', `Задача ${id} не найдена в настроенных корнях.`);
+    }
+    const pdfPath = path.join(safeTaskDir(root, id), 'report.pdf');
+    if (!fs.existsSync(pdfPath)) {
+      await regenerateReport(root, id, null);
+      if (!fs.existsSync(pdfPath)) {
+        throw new AppError(
+          'report_not_found',
+          'PDF-отчёт недоступен. Сначала сгенерируй отчёт или проверь настройки.',
+        );
+      }
+    }
+    const fn = typeof a.openPath === 'function' ? a.openPath : openPathFn;
+    if (typeof fn !== 'function') {
+      throw new AppError('open_unavailable', 'Открытие отчёта недоступно.');
+    }
+    let res;
+    try {
+      res = await fn(pdfPath);
+    } catch (err) {
+      throw new AppError(
+        'open_failed',
+        `Не удалось открыть отчёт: ${err && err.message ? err.message : String(err)}`,
+      );
+    }
+    if (typeof res === 'string' && res.trim()) {
+      throw new AppError('open_failed', res.trim());
+    }
+    return { ok: true, path: pdfPath };
+  }
+
   function pathsCheck(args = {}) {
     const a = isPlainObject(args) ? args : {};
     const targetPath = a.path;
@@ -1473,10 +1533,9 @@ function createCore(options = {}) {
         scriptPath: deps.scriptPath,
       },
     });
-    state.setZedCalibration({
-      lastResult: result,
-      ts: new Date().toISOString(),
-    });
+    const patch = { lastResult: result, ts: new Date().toISOString() };
+    if (result && result.ok === true && result.delivery === 'gui-auto') patch.confirmed = true;
+    state.setZedCalibration(patch);
     return { result, calibration: state.getZedCalibration() };
   }
 
@@ -1687,6 +1746,7 @@ function createCore(options = {}) {
     revealTemplate,
     importTemplate,
     openFolder,
+    openReport,
     pathsCheck,
     openInZed,
     testZedDelivery,

@@ -558,7 +558,7 @@ test('deliverZed: respects autoSubmit=false without calling driver', async () =>
   assert.equal(driverCalled, false);
 });
 
-test('deliverZed: skips driver when not calibrated', async () => {
+test('deliverZed: runs driver regardless of calibration', async () => {
   for (const isCalibrated of [() => false, undefined, false]) {
     let driverCalled = false;
     const deps = baseDeps({
@@ -569,18 +569,20 @@ test('deliverZed: skips driver when not calibrated', async () => {
       },
     });
     const res = await deliverZed(baseInput({ deps }));
+    assert.equal(driverCalled, true);
     assert.deepEqual(res, {
-      delivery: 'clipboard',
+      delivery: 'gui-auto',
       ok: true,
-      reason: 'not_calibrated',
-      message: 'Промт в буфере. Вставь его в чат агента Zed',
+      message: 'Промт отправлен в Zed (GUI-автоматизация)',
       steps: [
         { name: 'clipboard', status: 'ok' },
         { name: 'open-zed', status: 'ok' },
-        { name: 'driver', status: 'skipped' },
+        { name: 'keys:ctrl+shift+i', status: 'ok' },
+        { name: 'newThread:ctrl+n', status: 'ok' },
+        { name: 'pasteClipboard', status: 'ok' },
+        { name: 'keys:enter', status: 'ok' },
       ],
     });
-    assert.equal(driverCalled, false);
   }
 });
 

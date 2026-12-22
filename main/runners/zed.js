@@ -404,11 +404,6 @@ async function deliverZed(input = {}) {
     return clipboardFallback('auto_submit_disabled', steps.concat([{ name: 'driver', status: 'skipped' }]));
   }
 
-  const isCalibrated = typeof deps.isCalibrated === 'function' ? deps.isCalibrated() : Boolean(deps.isCalibrated);
-  if (!isCalibrated) {
-    return clipboardFallback('not_calibrated', steps.concat([{ name: 'driver', status: 'skipped' }]));
-  }
-
   const validation = validateKeySequence(zedCfg.keySequence);
   if (!validation.ok) {
     return clipboardFallback(

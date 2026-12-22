@@ -262,6 +262,10 @@ function buildHandlers(core) {
 
     'app:openPath': async (args) => {
       const a = asArgsObject(args);
+      if (a.kind === 'report') {
+        if (typeof a.id !== 'string' || !a.id.trim()) throw invalidArgs();
+        return core.openReport({ id: a.id });
+      }
       if (typeof a.kind !== 'string' || (a.kind !== 'prompts' && a.kind !== 'templates')) {
         throw invalidArgs();
       }

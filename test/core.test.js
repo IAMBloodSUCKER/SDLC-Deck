@@ -514,3 +514,213 @@ test('selectFiles normalizes dialog results and signals unavailability', async (
     fs.rmSync(plainDir, { recursive: true, force: true });
   }
 });
+
+test('testZedDelivery stores lastResult and auto-confirms calibration on gui-auto', async () => {
+  const dataDir = makeTempDir('sdlc-deck-core-zed-');
+  const guiResult = {
+    delivery: 'gui-auto',
+    ok: true,
+    message: 'Промт отправлен в Zed (GUI-автоматизация)',
+    steps: [{ name: 'keys:enter', status: 'ok' }],
+  };
+  let nextResult = guiResult;
+  const core = createCore({
+    configPath: path.join(dataDir, 'config.json'),
+    dataDir,
+    searchDirs: [ROOT],
+    deps: { deliverZed: async () => nextResult },
+  });
+  try {
+    const first = await core.testZedDelivery();
+    assert.deepEqual(first.result, guiResult);
+    assert.equal(first.calibration.confirmed, true);
+    assert.deepEqual(first.calibration.lastResult, guiResult);
+    assert.equal(typeof first.calibration.ts, 'string');
+
+    const clipResult = {
+      delivery: 'clipboard',
+      ok: true,
+      reason: 'not_calibrated',
+      message: 'Промт в буфере. Вставь его в чат агента Zed',
+      steps: [],
+    };
+    nextResult = clipResult;
+    const second = await core.testZedDelivery();
+    assert.deepEqual(second.result, clipResult);
+    assert.deepEqual(second.calibration.lastResult, clipResult);
+    assert.equal(second.calibration.confirmed, true, 'existing confirmation is preserved');
+  } finally {
+    await core.shutdown();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('testZedDelivery leaves calibration unconfirmed when delivery is not gui-auto', async () => {
+  const dataDir = makeTempDir('sdlc-deck-core-zed2-');
+  const clipResult = {
+    delivery: 'clipboard',
+    ok: true,
+    reason: 'not_calibrated',
+    message: 'Промт в буфере. Вставь его в чат агента Zed',
+    steps: [],
+  };
+  const core = createCore({
+    configPath: path.join(dataDir, 'config.json'),
+    dataDir,
+    searchDirs: [ROOT],
+    deps: { deliverZed: async () => clipResult },
+  });
+  try {
+    const res = await core.testZedDelivery();
+    assert.equal(res.calibration.confirmed, false);
+    assert.deepEqual(res.calibration.lastResult, clipResult);
+  } finally {
+    await core.shutdown();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('regenerateReport writes markdown and PDF when renderPdf is provided', async () => {
+  const dataDir = makeTempDir('sdlc-deck-core-pdf-');
+  const projectRoot = makeTempDir('sdlc-deck-core-pdf-project-');
+  const pdfBytes = Buffer.from('%PDF-1.4\ntest\n');
+  let seenHtml = '';
+  const core = createCore({
+    configPath: path.join(dataDir, 'config.json'),
+    dataDir,
+    searchDirs: [ROOT],
+    deps: {
+      renderPdf: async (html) => {
+        seenHtml = html;
+        return pdfBytes;
+      },
+    },
+  });
+  try {
+    core.setConfig({ roots: [projectRoot] });
+    core.createTicket({ id: 'T-1', root: projectRoot });
+    const taskDir = path.join(projectRoot, 'task', 'T-1');
+
+    const res = await core.regenerateReport(projectRoot, 'T-1');
+    assert.equal(res.written, true);
+    assert.equal(res.pdfWritten, true);
+    assert.equal(res.pdfError, null);
+    assert.equal(res.pdfPath, path.join(taskDir, 'report.pdf'));
+    assert.ok(fs.existsSync(path.join(taskDir, 'report.md')));
+    assert.deepEqual(fs.readFileSync(res.pdfPath), pdfBytes);
+    assert.ok(seenHtml.includes('<!DOCTYPE html>'));
+    assert.ok(seenHtml.includes('Отчёт по задаче T-1'));
+  } finally {
+    await core.shutdown();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test('regenerateReport skips PDF without renderPdf and tolerates renderer errors', async () => {
+  const dataDir = makeTempDir('sdlc-deck-core-pdf2-');
+  const projectRoot = makeTempDir('sdlc-deck-core-pdf2-project-');
+  const core = createCore({
+    configPath: path.join(dataDir, 'config.json'),
+    dataDir,
+    searchDirs: [ROOT],
+  });
+  const failing = createCore({
+    configPath: path.join(dataDir, 'config2.json'),
+    dataDir,
+    searchDirs: [ROOT],
+    deps: {
+      renderPdf: async () => {
+        throw new Error('boom');
+      },
+    },
+  });
+  try {
+    core.setConfig({ roots: [projectRoot] });
+    core.createTicket({ id: 'T-1', root: projectRoot });
+    const taskDir = path.join(projectRoot, 'task', 'T-1');
+
+    const noPdf = await core.regenerateReport(projectRoot, 'T-1');
+    assert.equal(noPdf.pdfPath, null);
+    assert.equal(noPdf.pdfWritten, false);
+    assert.equal(noPdf.pdfError, 'unavailable');
+    assert.ok(fs.existsSync(path.join(taskDir, 'report.md')));
+    assert.equal(fs.existsSync(path.join(taskDir, 'report.pdf')), false);
+
+    failing.setConfig({ roots: [projectRoot] });
+    const failed = await failing.regenerateReport(projectRoot, 'T-1');
+    assert.equal(failed.pdfPath, null);
+    assert.equal(failed.pdfWritten, false);
+    assert.equal(failed.pdfError, 'boom');
+    assert.equal(fs.existsSync(path.join(taskDir, 'report.pdf')), false);
+  } finally {
+    await core.shutdown();
+    await failing.shutdown();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test('openReport generates missing PDF, opens it, and validates tickets', async () => {
+  const dataDir = makeTempDir('sdlc-deck-core-open-');
+  const projectRoot = makeTempDir('sdlc-deck-core-open-project-');
+  const opened = [];
+  const core = createCore({
+    configPath: path.join(dataDir, 'config.json'),
+    dataDir,
+    searchDirs: [ROOT],
+    deps: {
+      renderPdf: async () => Buffer.from('%PDF-1.4 open\n'),
+      openPath: async (p) => {
+        opened.push(p);
+        return '';
+      },
+    },
+  });
+  const noPdfCore = createCore({
+    configPath: path.join(dataDir, 'config2.json'),
+    dataDir,
+    searchDirs: [ROOT],
+  });
+  try {
+    core.setConfig({ roots: [projectRoot] });
+    core.createTicket({ id: 'T-1', root: projectRoot });
+    const pdfPath = path.join(projectRoot, 'task', 'T-1', 'report.pdf');
+
+    const res = await core.openReport({ id: 'T-1' });
+    assert.deepEqual(res, { ok: true, path: pdfPath });
+    assert.equal(fs.existsSync(pdfPath), true);
+    assert.deepEqual(opened, [pdfPath]);
+
+    await assert.rejects(
+      () => core.openReport({ id: 'T-404' }),
+      (err) => {
+        assert.equal(err && err.code, 'ticket_not_found');
+        return true;
+      },
+    );
+    await assert.rejects(
+      () => core.openReport({ id: 'bad id' }),
+      (err) => {
+        assert.equal(err && err.code, 'invalid_ticket');
+        return true;
+      },
+    );
+
+    noPdfCore.setConfig({ roots: [projectRoot] });
+    fs.rmSync(pdfPath, { force: true });
+    await assert.rejects(
+      () => noPdfCore.openReport({ id: 'T-1' }),
+      (err) => {
+        assert.equal(err && err.code, 'report_not_found');
+        return true;
+      },
+    );
+    assert.equal(fs.existsSync(pdfPath), false);
+  } finally {
+    await core.shutdown();
+    await noPdfCore.shutdown();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(projectRoot, { recursive: true, force: true });
+  }
+});

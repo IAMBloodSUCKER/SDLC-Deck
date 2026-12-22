@@ -26,6 +26,7 @@ const api = {
   override: (args) => ipcRenderer.invoke('tickets:override', args),
   appPaths: () => ipcRenderer.invoke('app:paths'),
   openFolder: (kind) => ipcRenderer.invoke('app:openPath', { kind }),
+  openReport: (id) => ipcRenderer.invoke('app:openPath', { kind: 'report', id }),
   clipboardWrite: (text) => ipcRenderer.invoke('clipboard:write', { text }),
   selectDirectory: (args) => ipcRenderer.invoke('dialog:selectDirectory', args || {}),
   selectFiles: (args) => ipcRenderer.invoke('dialog:selectFiles', args || {}),
