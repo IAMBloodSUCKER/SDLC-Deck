@@ -1,6 +1,6 @@
 {
   "name": "sdlc-deck",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "description": "SDLC Deck — кросс-платформенная панель оркестрации SDLC-задач (Zed + OpenCode)",
   "main": "main/main.js",
