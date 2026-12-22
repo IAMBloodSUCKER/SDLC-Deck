@@ -50,19 +50,118 @@ test('createTicket: prefills brief and every artifact template without filling t
     assert.ok(plan.includes('T-1'));
     assert.ok(plan.includes('ЗАПОЛНИ'));
 
-    assert.equal(ticket.currentStage, 'brief');
-    for (const stage of ticket.stages) {
-      assert.equal(stage.status, 'not_started', `${stage.id} should be not_started`);
+    assert.equal(ticket.currentStage, 'plan');
+    const stageStatus = Object.fromEntries(ticket.stages.map((s) => [s.id, s.status]));
+    assert.equal(stageStatus.brief, 'done');
+    assert.equal(stageStatus.plan, 'ready');
+    for (const id of ['plan-review', 'code', 'code-review', 'map', 'final', 'mr']) {
+      assert.equal(stageStatus[id], 'not_started', `${id} should be not_started`);
     }
     assert.equal(Object.keys(ticket.artifacts).length, ARTIFACT_WHITELIST.length);
     for (const [key, value] of Object.entries(ticket.artifacts)) {
       assert.equal(value.present, true, `${key} should be present`);
-      assert.equal(value.filled, false, `${key} should be unfilled`);
+      if (key === 'brief') {
+        assert.equal(value.filled, true, 'brief should be prefilled');
+      } else {
+        assert.equal(value.filled, false, `${key} should be unfilled`);
+      }
     }
   } finally {
     await core.shutdown();
     fs.rmSync(dataDir, { recursive: true, force: true });
     fs.rmSync(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test('createTicket: writes edited briefContent with <TICKET> substituted', async () => {
+  const dataDir = makeTempDir('sdlc-deck-core-brief-');
+  const projectRoot = makeTempDir('sdlc-deck-core-brief-project-');
+  const core = createCore({
+    configPath: path.join(dataDir, 'config.json'),
+    dataDir,
+    searchDirs: [ROOT],
+  });
+  try {
+    core.setConfig({ roots: [projectRoot] });
+    core.createTicket({
+      id: 'T-9',
+      root: projectRoot,
+      briefContent: '# Свой бриф <TICKET>\n\nЦель: сделать <TICKET>.\n',
+    });
+    const brief = fs.readFileSync(path.join(projectRoot, 'task', 'T-9', 'brief.md'), 'utf8');
+    assert.equal(brief, '# Свой бриф T-9\n\nЦель: сделать T-9.\n');
+    assert.ok(!brief.includes('<TICKET>'));
+
+    assertCoreError(
+      () => core.createTicket({ id: 'T-10', root: projectRoot, briefContent: 5 }),
+      'invalid_args',
+    );
+    assertCoreError(
+      () => core.createTicket({
+        id: 'T-10',
+        root: projectRoot,
+        briefContent: 'x'.repeat(2 * 1024 * 1024 + 1),
+      }),
+      'brief_too_large',
+    );
+  } finally {
+    await core.shutdown();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test('createCore: migrates legacy default brief but keeps custom briefs', async () => {
+  const legacyBrief = [
+    '# Бриф задачи <TICKET>',
+    '',
+    '## Цель',
+    'Кратко опиши, что нужно сделать.',
+    '',
+    '## Контекст',
+    'Ссылка на источник задачи: <ссылка>',
+    '',
+    '## Пункт 1',
+    'Опиши требования.',
+    '',
+    '## Критерии готовности',
+    '- [ ] ...',
+    '',
+  ].join('\r\n');
+  const dataDir = makeTempDir('sdlc-deck-core-migrate-');
+  const templatesDir = path.join(dataDir, 'templates');
+  fs.mkdirSync(templatesDir, { recursive: true });
+  fs.writeFileSync(path.join(templatesDir, 'brief.md'), legacyBrief, 'utf8');
+  const core = createCore({
+    configPath: path.join(dataDir, 'config.json'),
+    dataDir,
+    searchDirs: [ROOT],
+  });
+  try {
+    const expected = fs.readFileSync(path.join(ROOT, 'templates', 'brief.md'), 'utf8');
+    assert.equal(fs.readFileSync(path.join(templatesDir, 'brief.md'), 'utf8'), expected);
+  } finally {
+    await core.shutdown();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+
+  const dataDir2 = makeTempDir('sdlc-deck-core-migrate-custom-');
+  const templatesDir2 = path.join(dataDir2, 'templates');
+  fs.mkdirSync(templatesDir2, { recursive: true });
+  fs.writeFileSync(path.join(templatesDir2, 'brief.md'), '# Мой кастомный <TICKET>\n', 'utf8');
+  const core2 = createCore({
+    configPath: path.join(dataDir2, 'config.json'),
+    dataDir: dataDir2,
+    searchDirs: [ROOT],
+  });
+  try {
+    assert.equal(
+      fs.readFileSync(path.join(templatesDir2, 'brief.md'), 'utf8'),
+      '# Мой кастомный <TICKET>\n',
+    );
+  } finally {
+    await core2.shutdown();
+    fs.rmSync(dataDir2, { recursive: true, force: true });
   }
 });
 

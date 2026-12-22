@@ -1259,12 +1259,14 @@
     let modalClosed = false;
     let previewOpen = false;
     let previewRequestSeq = 0;
+    let editorRequestSeq = 0;
     openModal({
       title: 'Новая задача',
       size: 'lg',
       onClose: () => {
         modalClosed = true;
         previewRequestSeq += 1;
+        editorRequestSeq += 1;
       },
       build({ body, footer, close }) {
         const idInput = make('input', {
@@ -1285,6 +1287,8 @@
         }
         const rootHint = make('div', { className: 'hint' });
         const bottomHint = make('div', { className: 'hint' });
+        const briefArea = textareaInput('', 14);
+        const briefHint = make('div', { className: 'hint' });
         function briefPathFor() {
           const root = roots.length ? rootSelect.value : '';
           if (!root) return '';
@@ -1292,17 +1296,25 @@
           const sep = root.includes('\\') ? '\\' : '/';
           return root.replace(/[\\/]+$/, '') + sep + 'task' + sep + id + sep + 'brief.md';
         }
+        function updateBriefHint() {
+          const briefPath = briefPathFor();
+          briefHint.textContent = briefPath
+            ? 'Правки брифа сохранятся в ' + briefPath + ' при создании задачи. Маркер <TICKET> заменится на ID.'
+            : 'Бриф можно отредактировать прямо здесь — правки сохранятся в brief.md при создании задачи.';
+        }
         function updateRootHint() {
           if (!roots.length) {
             rootHint.textContent = 'Нет настроенных проектов — добавьте папку в настройках.';
             bottomHint.textContent = 'Все артефакты задачи будут заранее созданы из шаблонов (brief.md и папка artifacts).';
+            updateBriefHint();
             return;
           }
           const briefPath = briefPathFor();
           rootHint.textContent = 'Бриф задачи будет создан по пути: ' + briefPath;
-          bottomHint.textContent = 'Все артефакты задачи будут заранее созданы из шаблонов (brief.md и папка artifacts). '
-            + '«Создать и открыть бриф» создаёт задачу и сразу открывает ' + briefPath + ' — заполните бриф, '
-            + 'а затем замените маркеры ЗАПОЛНИ в остальных файлах. «Создать» только создаёт файлы.';
+          bottomHint.textContent = 'Бриф предзаполнен и его можно отредактировать прямо здесь — он сохранится в ' + briefPath + '. '
+            + '«Создать и открыть бриф» создаёт задачу и открывает brief.md; «Создать» только создаёт файлы. '
+            + 'Маркеры ЗАПОЛНИ остаются в остальных артефактах.';
+          updateBriefHint();
         }
         rootSelect.addEventListener('change', updateRootHint);
         idInput.addEventListener('input', updateRootHint);
@@ -1418,6 +1430,21 @@
           previewEl.textContent = typeof data.content === 'string' ? data.content : '';
         }
 
+        async function loadTemplateIntoEditor() {
+          const seq = ++editorRequestSeq;
+          const name = selectedTemplateName();
+          const res = await callApi('templateRead', name);
+          if (seq !== editorRequestSeq || modalClosed) return;
+          if (!res.ok) {
+            briefArea.value = '';
+            briefHint.textContent = 'Не удалось загрузить шаблон: ' + errorMessage(res.error) + '. Будет использован шаблон по умолчанию.';
+            return;
+          }
+          const data = isPlainObject(res.data) ? res.data : {};
+          briefArea.value = typeof data.content === 'string' ? data.content : '';
+          updateBriefHint();
+        }
+
         function setPreviewOpen(open) {
           previewOpen = open === true;
           if (previewOpen) {
@@ -1463,6 +1490,7 @@
               renderTemplateOptions(imported[imported.length - 1]);
               updateTemplatesDirHint();
               if (previewOpen) loadPreview().catch((err) => console.error(err));
+              loadTemplateIntoEditor().catch((err) => console.error(err));
               showToast('Шаблон добавлен: ' + imported.join(', '), 'ok');
             }
             if (errors.length) {
@@ -1481,6 +1509,7 @@
         templateSelect.addEventListener('change', () => {
           updateTemplatesDirHint();
           if (previewOpen) loadPreview().catch((err) => console.error(err));
+          loadTemplateIntoEditor().catch((err) => console.error(err));
         });
         revealBtn.addEventListener('click', () => {
           const name = selectedTemplateName();
@@ -1530,6 +1559,8 @@
             const args = { id };
             if (root) args.root = root;
             if (template) args.template = template;
+            const briefText = briefArea.value;
+            if (briefText.trim()) args.briefContent = briefText;
             const res = await callApi('ticketsCreate', args);
             if (!res.ok) {
               const msg = 'Не удалось создать задачу: ' + errorMessage(res.error);
@@ -1568,6 +1599,8 @@
         body.appendChild(field('Шаблон брифа', templateControl));
         body.appendChild(templatesDirEl);
         body.appendChild(previewWrap);
+        body.appendChild(field('Бриф задачи (можно отредактировать)', briefArea));
+        body.appendChild(briefHint);
         body.appendChild(bottomHint);
         body.appendChild(errorEl);
 
@@ -1582,6 +1615,8 @@
           submitBtn,
           createOpenBtn,
         ]));
+
+        loadTemplateIntoEditor().catch((err) => console.error(err));
       },
     });
   }

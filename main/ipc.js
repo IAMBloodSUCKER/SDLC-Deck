@@ -109,6 +109,13 @@ function buildHandlers(core) {
       if (root !== undefined) out.root = root;
       const template = optionalStringField(a, 'template');
       if (template !== undefined) out.template = template;
+      const briefContent = optionalStringField(a, 'briefContent');
+      if (briefContent !== undefined) {
+        if (Buffer.byteLength(briefContent, 'utf8') > MAX_PROMPT_BYTES) {
+          throw new AppError('brief_too_large', 'Бриф превышает допустимый размер 2 МБ.');
+        }
+        out.briefContent = briefContent;
+      }
       return core.createTicket(out);
     },
 

@@ -63,6 +63,9 @@ test('handlers return core results directly for valid args', async () => {
   assert.deepEqual(await invoke(h, 'tickets:create', { id: 'T-1', root: 'r', template: 't' }), {
     name: 'createTicket', args: [{ id: 'T-1', root: 'r', template: 't' }],
   });
+  assert.deepEqual(await invoke(h, 'tickets:create', { id: 'T-1', root: 'r', briefContent: 'x' }), {
+    name: 'createTicket', args: [{ id: 'T-1', root: 'r', briefContent: 'x' }],
+  });
   assert.deepEqual(await invoke(h, 'tickets:get', { id: 'T-1' }), { name: 'getTicket', args: [{ id: 'T-1' }] });
   assert.deepEqual(await invoke(h, 'tickets:artifact', { id: 'T-1', name: 'brief.md' }), {
     name: 'getArtifact', args: [{ id: 'T-1', name: 'brief.md' }],
@@ -183,6 +186,7 @@ test('IPC validation rejects invalid arguments', async () => {
   await expectInvalid('tickets:create', {});
   await expectInvalid('tickets:create', { id: 'T-1', root: 5 });
   await expectInvalid('tickets:create', { id: 'T-1', template: [] });
+  await expectInvalid('tickets:create', { id: 'T-1', briefContent: 5 });
   await expectInvalid('tickets:get', {});
   await expectInvalid('tickets:get', { id: 1 });
   await expectInvalid('tickets:artifact', { id: 'T-1' });
@@ -246,13 +250,15 @@ test('IPC validation rejects invalid arguments', async () => {
   await expectInvalid('dialog:selectFiles', { title: 5 });
 });
 
-test('IPC enforces 2 MB prompt limits on run:start and clipboard:write', async () => {
+test('IPC enforces 2 MB limits on run:start, clipboard:write and tickets:create', async () => {
   const { core } = makeCore();
   const h = createHandlers(core);
   const runRes = await h['run:start']({ id: 'T-1', stage: 'plan', promptText: BIG });
   assert.deepEqual(runRes, { error: { code: 'prompt_too_large', message: 'Промт превышает допустимый размер 2 МБ.' } });
   const clipRes = await h['clipboard:write'](BIG);
   assert.deepEqual(clipRes, { error: { code: 'prompt_too_large', message: 'Промт превышает допустимый размер 2 МБ.' } });
+  const briefRes = await h['tickets:create']({ id: 'T-1', briefContent: BIG });
+  assert.deepEqual(briefRes, { error: { code: 'brief_too_large', message: 'Бриф превышает допустимый размер 2 МБ.' } });
   const okModel = await h['run:start']({ id: 'T-1', stage: 'plan', model: 'x'.repeat(200), timeoutSec: 86400 });
   assert.ok(!okModel.error);
   const okBig = await h['run:start']({ id: 'T-1', stage: 'plan', promptText: 'x'.repeat(2 * 1024 * 1024) });

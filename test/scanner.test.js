@@ -333,18 +333,25 @@ test('buildTicket: negative code verdict returns to code and blocks map', () => 
   }
 });
 
-test('buildTicket: prefilled template artifacts are present but unfilled', () => {
+test('buildTicket: prefilled brief is filled, other template artifacts remain unfilled', () => {
   const root = makeTempRoot();
   try {
     copyPrefilledTemplates(root, 'T-1');
     const ticket = buildTicket(root, 'T-1');
-    assert.equal(ticket.currentStage, 'brief');
-    for (const stage of ticket.stages) {
-      assert.equal(stage.status, 'not_started', `${stage.id} should be not_started`);
+    assert.equal(ticket.currentStage, 'plan');
+    const byId = Object.fromEntries(ticket.stages.map((s) => [s.id, s]));
+    assert.equal(byId.brief.status, 'done');
+    assert.equal(byId.plan.status, 'ready');
+    for (const id of ['plan-review', 'code', 'code-review', 'map', 'final', 'mr']) {
+      assert.equal(byId[id].status, 'not_started', `${id} should be not_started`);
     }
     for (const [key, value] of Object.entries(ticket.artifacts)) {
       assert.equal(value.present, true, `${key} should be present`);
-      assert.equal(value.filled, false, `${key} should be unfilled`);
+      if (key === 'brief') {
+        assert.equal(value.filled, true, 'brief should be filled');
+      } else {
+        assert.equal(value.filled, false, `${key} should be unfilled`);
+      }
     }
     assert.equal(ticket.artifacts.plan.verdict, undefined);
     assert.equal(ticket.artifacts.planReview.verdict, null);

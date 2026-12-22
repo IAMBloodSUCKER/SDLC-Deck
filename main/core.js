@@ -42,6 +42,23 @@ const { createJiraClient } = require('./jira');
 const OVERRIDE_STATUSES = ['not_started', 'ready', 'done', 'returned', 'blocked'];
 const MAX_NOTE_LENGTH = 500;
 
+const LEGACY_DEFAULT_BRIEF = [
+  '# Бриф задачи <TICKET>',
+  '',
+  '## Цель',
+  'Кратко опиши, что нужно сделать.',
+  '',
+  '## Контекст',
+  'Ссылка на источник задачи: <ссылка>',
+  '',
+  '## Пункт 1',
+  'Опиши требования.',
+  '',
+  '## Критерии готовности',
+  '- [ ] ...',
+  '',
+].join('\n');
+
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
@@ -97,6 +114,32 @@ function seedDir(source, target) {
   }
 }
 
+function normalizeBriefText(text) {
+  let value = String(text);
+  if (value.charCodeAt(0) === 0xfeff) value = value.slice(1);
+  return value.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+}
+
+function migrateDefaultBrief(targetDir, bundledTemplatesDir) {
+  if (!targetDir || !bundledTemplatesDir) return;
+  try {
+    if (path.resolve(targetDir) === path.resolve(bundledTemplatesDir)) return;
+  } catch {
+    return;
+  }
+  const target = path.join(targetDir, 'brief.md');
+  const source = path.join(bundledTemplatesDir, 'brief.md');
+  try {
+    if (!fs.statSync(target).isFile()) return;
+    if (!fs.statSync(source).isFile()) return;
+    const current = fs.readFileSync(target, 'utf8');
+    if (normalizeBriefText(current) !== normalizeBriefText(LEGACY_DEFAULT_BRIEF)) return;
+    fs.writeFileSync(target, fs.readFileSync(source));
+  } catch {
+    // Migration is best-effort; custom briefs must not be touched.
+  }
+}
+
 function createCore(options = {}) {
   const opts = isPlainObject(options) ? options : {};
   const deps = isPlainObject(opts.deps) ? opts.deps : {};
@@ -127,8 +170,10 @@ function createCore(options = {}) {
 
   const userPromptsDir = path.join(dataDir, 'prompts');
   const userTemplatesDir = path.join(dataDir, 'templates');
+  const bundledTemplatesDir = detectDir('templates', searchDirs);
   seedDir(detectDir('prompts', searchDirs), userPromptsDir);
-  seedDir(detectDir('templates', searchDirs), userTemplatesDir);
+  seedDir(bundledTemplatesDir, userTemplatesDir);
+  migrateDefaultBrief(userTemplatesDir, bundledTemplatesDir);
 
   const env = opts.env && typeof opts.env === 'object' ? opts.env : process.env;
   const platform = typeof opts.platform === 'string' ? opts.platform : process.platform;
@@ -185,6 +230,9 @@ function createCore(options = {}) {
   // Config
   // ---------------------------------------------------------------------------
   let config = loadConfig({ configPath });
+  if (typeof config.templatesDir === 'string' && config.templatesDir.trim()) {
+    migrateDefaultBrief(path.resolve(config.templatesDir.trim()), bundledTemplatesDir);
+  }
 
   function getConfig() {
     return clone(config);
@@ -786,6 +834,16 @@ function createCore(options = {}) {
     validateTicketId(id);
     const root = resolveRootArg(a.root);
     const templateName = validateTemplateName(a);
+    let briefContent;
+    if (a.briefContent !== undefined && a.briefContent !== null) {
+      if (typeof a.briefContent !== 'string') {
+        throw new AppError('invalid_args', 'Некорректное содержимое брифа.');
+      }
+      if (Buffer.byteLength(a.briefContent, 'utf8') > MAX_PROMPT_BYTES) {
+        throw new AppError('brief_too_large', 'Бриф превышает допустимый размер 2 МБ.');
+      }
+      if (a.briefContent.trim()) briefContent = a.briefContent;
+    }
     const taskDir = path.join(root, 'task', id);
     let exists = false;
     try {
@@ -801,7 +859,13 @@ function createCore(options = {}) {
     const cfgTemplates = effectiveTemplatesDir() || '';
     const templatePath = cfgTemplates ? path.join(cfgTemplates, templateName) : '';
     const targetBrief = path.join(taskDir, 'brief.md');
-    if (templatePath) {
+    if (briefContent !== undefined) {
+      try {
+        fs.writeFileSync(targetBrief, briefContent.split('<TICKET>').join(id), 'utf8');
+      } catch {
+        // Writing the edited brief is best-effort; the task directory still exists.
+      }
+    } else if (templatePath) {
       try {
         if (fs.statSync(templatePath).isFile() && !fs.existsSync(targetBrief)) {
           const templateText = fs.readFileSync(templatePath, 'utf8');
