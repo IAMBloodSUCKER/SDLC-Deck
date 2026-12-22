@@ -20,6 +20,7 @@ const DEFAULT_CONFIG = {
   },
   promptFiles: {},
   confirmRun: true,
+  tokenEconomy: true,
   zed: {
     command: 'zed',
     openArgs: ['-n', '{codeRoot}'],
@@ -146,6 +147,7 @@ function sanitizeConfig(raw) {
     stageRunner: clone(DEFAULT_CONFIG.stageRunner),
     promptFiles: {},
     confirmRun: typeof input.confirmRun === 'boolean' ? input.confirmRun : DEFAULT_CONFIG.confirmRun,
+    tokenEconomy: typeof input.tokenEconomy === 'boolean' ? input.tokenEconomy : DEFAULT_CONFIG.tokenEconomy,
     zed: clone(DEFAULT_CONFIG.zed),
     opencode: clone(DEFAULT_CONFIG.opencode),
     jira: clone(DEFAULT_CONFIG.jira),

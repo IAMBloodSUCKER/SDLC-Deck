@@ -29,6 +29,7 @@ test('default config shape matches example', () => {
   assert.equal(DEFAULT_CONFIG.stageRunner['plan-review'], 'opencode');
   assert.equal(DEFAULT_CONFIG.stageRunner.mr, 'none');
   assert.equal(DEFAULT_CONFIG.confirmRun, true);
+  assert.equal(DEFAULT_CONFIG.tokenEconomy, true);
   assert.equal(DEFAULT_CONFIG.opencode.mode, 'cli');
   assert.equal(DEFAULT_CONFIG.jira.enabled, false);
   assert.equal(DEFAULT_CONFIG.ui.theme, 'auto');
@@ -156,6 +157,8 @@ test('sanitizeConfig ui theme and misc scalars', () => {
   assert.equal(sanitizeConfig({ ui: { theme: 'neon' } }).ui.theme, 'auto');
   assert.equal(sanitizeConfig({ confirmRun: false }).confirmRun, false);
   assert.equal(sanitizeConfig({ confirmRun: 'no' }).confirmRun, true);
+  assert.equal(sanitizeConfig({ tokenEconomy: false }).tokenEconomy, false);
+  assert.equal(sanitizeConfig({ tokenEconomy: 'no' }).tokenEconomy, true);
   assert.deepEqual(sanitizeConfig({ roots: ['  C:\\a ', '', 5, 'C:\\b'] }).roots, ['C:\\a', 'C:\\b']);
 });
 

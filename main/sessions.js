@@ -86,6 +86,21 @@ function createSessionsStore(file) {
       }
       return latest ? { ...latest } : null;
     },
+    findLatestForTicket(ticket, { runner } = {}) {
+      let latest = null;
+      for (const item of items) {
+        if (!item || item.ticket !== ticket) continue;
+        if (runner && item.runner !== runner) continue;
+        if (!latest) {
+          latest = item;
+          continue;
+        }
+        const a = String(item.createdAt || '');
+        const b = String(latest.createdAt || '');
+        if (a > b || (a === b)) latest = item;
+      }
+      return latest ? { ...latest } : null;
+    },
   };
 }
 

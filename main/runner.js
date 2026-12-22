@@ -95,6 +95,7 @@ function createRunner(deps = {}) {
   const activeByRun = new Map();
   const activeByKey = new Map();
   const finishedRuns = new Map();
+  const zedTicketThreads = new Set();
 
   const keyFor = (ticket, stage) => `${ticket}\u0000${stage}`;
 
@@ -200,6 +201,7 @@ function createRunner(deps = {}) {
         promptFiles: cfg.promptFiles,
         searchDirs: paths.searchDirs,
         tmpDir,
+        economy: cfg.tokenEconomy !== false,
       });
       promptPath = built.promptPath;
       promptHash = built.promptHash;
@@ -235,6 +237,16 @@ function createRunner(deps = {}) {
 
       const zedConfig = clone(cfg);
       zedConfig.zed = { ...clone(zedCfg), command: resolved };
+
+      const ticketScope = args.sessionScope === 'ticket' || args.reuseTicketSession === true;
+      if (ticketScope && args.newSession !== true && zedTicketThreads.has(id)) {
+        if (Array.isArray(zedConfig.zed.openArgs) && zedConfig.zed.openArgs[0] === '-n') {
+          zedConfig.zed.openArgs = zedConfig.zed.openArgs.slice(1);
+        }
+        if (Array.isArray(zedConfig.zed.keySequence)) {
+          zedConfig.zed.keySequence = zedConfig.zed.keySequence.filter((step) => step && step.action !== 'newThread');
+        }
+      }
 
       let result;
       try {
@@ -311,6 +323,7 @@ function createRunner(deps = {}) {
         delivery,
       });
       removeActive(record);
+      zedTicketThreads.add(id);
       emitTicketChanged(id, root);
       storeFinished({
         runId,
@@ -353,6 +366,7 @@ function createRunner(deps = {}) {
     let newSession = args.newSession === undefined ? true : Boolean(args.newSession);
     let sessionId;
     let reused = false;
+    const ticketScope = args.sessionScope === 'ticket' || args.reuseTicketSession === true;
     if (!newSession) {
       const latest = sessions.findLatest({ ticket: id, stage });
       if (latest && typeof latest.sessionId === 'string' && latest.sessionId) {
@@ -361,6 +375,17 @@ function createRunner(deps = {}) {
       } else {
         sessionId = generateSessionId(id, stage, () => nowFn(), randomFn);
         newSession = true;
+      }
+    } else if (args.newSession === undefined && ticketScope) {
+      const latest = typeof sessions.findLatestForTicket === 'function'
+        ? sessions.findLatestForTicket(id, { runner: 'opencode' })
+        : null;
+      if (latest && typeof latest.sessionId === 'string' && latest.sessionId) {
+        sessionId = latest.sessionId;
+        newSession = false;
+        reused = true;
+      } else {
+        sessionId = generateSessionId(id, stage, () => nowFn(), randomFn);
       }
     } else {
       sessionId = generateSessionId(id, stage, () => nowFn(), randomFn);

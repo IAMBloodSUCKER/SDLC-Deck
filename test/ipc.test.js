@@ -102,6 +102,12 @@ test('handlers return core results directly for valid args', async () => {
   assert.deepEqual(await invoke(h, 'run:start', { ticket: 'T-1', stage: 'plan', promptText: null, timeoutSec: null, newSession: null, model: null }), {
     name: 'startRun', args: [{ id: 'T-1', stage: 'plan' }],
   });
+  assert.deepEqual(await invoke(h, 'run:start', { id: 'T-1', stage: 'plan', auto: true, sessionScope: 'ticket' }), {
+    name: 'startRun', args: [{ id: 'T-1', stage: 'plan', auto: true, sessionScope: 'ticket' }],
+  });
+  assert.deepEqual(await invoke(h, 'run:start', { id: 'T-1', stage: 'plan', auto: null, sessionScope: null }), {
+    name: 'startRun', args: [{ id: 'T-1', stage: 'plan' }],
+  });
   assert.deepEqual(await invoke(h, 'run:stop', 'r-1'), { name: 'stopRun', args: ['r-1'] });
   assert.deepEqual(await invoke(h, 'run:stop', { runId: 'r-1' }), { name: 'stopRun', args: ['r-1'] });
   assert.deepEqual(await invoke(h, 'runs:get', 'r-1'), { name: 'getRun', args: ['r-1'] });
@@ -209,6 +215,9 @@ test('IPC validation rejects invalid arguments', async () => {
   await expectInvalid('run:start', { id: 'T-1', stage: 'plan', newSession: 'yes' });
   await expectInvalid('run:start', { id: 'T-1', stage: 'plan', model: 5 });
   await expectInvalid('run:start', { id: 'T-1', stage: 'plan', model: 'x'.repeat(201) });
+  await expectInvalid('run:start', { id: 'T-1', stage: 'plan', auto: 'yes' });
+  await expectInvalid('run:start', { id: 'T-1', stage: 'plan', sessionScope: 5 });
+  await expectInvalid('run:start', { id: 'T-1', stage: 'plan', sessionScope: 'bad' });
   await expectInvalid('run:stop', 5);
   await expectInvalid('run:stop', null);
   await expectInvalid('run:stop', {});

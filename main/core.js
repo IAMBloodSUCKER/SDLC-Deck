@@ -22,6 +22,7 @@ const {
   getTemplatesInfo,
   artifactPathFor,
   ARTIFACT_WHITELIST,
+  ARTIFACT_KEYS,
 } = require('./scanner');
 const {
   MAX_PROMPT_BYTES,
@@ -34,6 +35,8 @@ const { appendEvent, getOverrides, getHistory: readHistory } = require('./histor
 const { createSessionsStore } = require('./sessions');
 const { createStateStore } = require('./state');
 const { createRunner } = require('./runner');
+const { createPipeline } = require('./pipeline');
+const { renderReport, writeReport } = require('./report');
 const zedModule = require('./runners/zed');
 const opencodeModule = require('./runners/opencode');
 const clipboardModule = require('./runners/clipboard');
@@ -399,6 +402,69 @@ function createCore(options = {}) {
       : undefined,
     runDriver: deps.runDriver,
     scriptPath: deps.scriptPath,
+  });
+
+  async function regenerateReport(root, id, ticket) {
+    try {
+      if (!root) return null;
+      const texts = {};
+      for (const name of ARTIFACT_WHITELIST) {
+        const key = ARTIFACT_KEYS[name];
+        if (!key) continue;
+        try {
+          const res = readArtifact(root, id, name);
+          if (res && typeof res.content === 'string') texts[key] = res.content;
+        } catch {
+          // Artifact may be absent or unreadable; report tolerates gaps.
+        }
+      }
+      let branch = '';
+      try {
+        const br = await projectBranch({});
+        if (br && typeof br.branch === 'string') branch = br.branch;
+        else if (br && br.detached) branch = 'detached';
+      } catch {
+        branch = '';
+      }
+      let t = ticket && typeof ticket === 'object' ? ticket : null;
+      if (!t) {
+        try {
+          t = buildTicket(root, id, { activeStage: runner.activeStageForTicket(id) });
+        } catch {
+          t = null;
+        }
+      }
+      const content = renderReport({
+        ticket: t || id,
+        stages: t && Array.isArray(t.stages) ? t.stages : [],
+        artifactsTexts: texts,
+        branch,
+        date: new Date().toISOString().slice(0, 10),
+      });
+      return writeReport(root, id, content);
+    } catch {
+      return null;
+    }
+  }
+
+  const pipeline = createPipeline({
+    runner,
+    getConfig: () => config,
+    resolveRoot: (id) => {
+      try {
+        return findTicketRoot(configuredRoots(), id);
+      } catch {
+        return null;
+      }
+    },
+    buildTicket,
+    validateTicketId,
+    getStage,
+    emit: (type, payload) => emitEvent(type, payload),
+    regenerateReport: (root, id, t) => regenerateReport(root, id, t),
+    now: deps.now,
+    sleep: deps.sleep,
+    options: deps.pipelineOptions,
   });
 
   // ---------------------------------------------------------------------------
@@ -1015,16 +1081,42 @@ function createCore(options = {}) {
       promptFiles: config.promptFiles,
       searchDirs,
       tmpDir,
+      economy: config.tokenEconomy !== false,
     });
     return { ...built, runner: runnerName };
   }
 
   async function startRun(args) {
+    const a = isPlainObject(args) ? args : {};
+    if (a.auto === true) {
+      const id = a.id !== undefined && a.id !== null ? a.id : a.ticket;
+      return pipeline.start({ id });
+    }
     return runner.startRun(args);
   }
 
   async function stopRun(runId) {
-    return runner.stopRun(runId);
+    let pStop = null;
+    try {
+      pStop = await pipeline.stopByRun(runId);
+    } catch {
+      pStop = null;
+    }
+    if (!pStop || !pStop.stopped) {
+      if (pipeline.isRunning(runId)) {
+        try {
+          pStop = await pipeline.stop(runId);
+        } catch {
+          // ignore
+        }
+      }
+    }
+    try {
+      return await runner.stopRun(runId);
+    } catch (err) {
+      if (pStop && pStop.stopped) return { runId, ok: true, stopped: true };
+      throw err;
+    }
   }
 
   function getRun(runId) {
@@ -1040,6 +1132,11 @@ function createCore(options = {}) {
   }
 
   async function stopAll() {
+    try {
+      await pipeline.stopAll();
+    } catch {
+      // ignore
+    }
     return runner.stopAll();
   }
 
@@ -1320,8 +1417,9 @@ function createCore(options = {}) {
       }
       if (!root) return;
       let currentStage = null;
+      let t = null;
       try {
-        const t = buildTicket(root, ticket, {
+        t = buildTicket(root, ticket, {
           activeStage: runner.activeStageForTicket(ticket),
         });
         currentStage = t.currentStage;
@@ -1331,6 +1429,7 @@ function createCore(options = {}) {
       emitEvent('artifact-changed', { id: ticket, file });
       emitEvent('ticket-changed', { id: ticket, currentStage });
       emitEvent('history-changed', { id: ticket });
+      regenerateReport(root, ticket, t).catch(() => {});
     }, 120);
     watchTimers.set(key, timer);
   }
@@ -1410,6 +1509,11 @@ function createCore(options = {}) {
       // ignore
     }
     await stopWatchers();
+    try {
+      await pipeline.stopAll();
+    } catch {
+      // ignore
+    }
     await runner.stopAll();
     return { ok: true };
   }
@@ -1428,6 +1532,7 @@ function createCore(options = {}) {
     logsDir,
     tmpDir,
     runner,
+    pipeline,
     state,
     sessions,
     configuredRoots,
@@ -1470,6 +1575,7 @@ function createCore(options = {}) {
     startWatchers,
     stopWatchers,
     restartWatchers,
+    regenerateReport,
     shutdown,
   };
 }

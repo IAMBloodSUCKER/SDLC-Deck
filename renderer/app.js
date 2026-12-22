@@ -32,7 +32,7 @@
   const MANUAL_STAGES = new Set(['brief', 'mr']);
   const RUNNER_STAGES = ['plan', 'plan-review', 'code', 'code-review', 'map', 'final'];
 
-  const RUNNER_LABELS = { zed: 'Zed', opencode: 'OpenCode', none: 'Не выбран' };
+  const RUNNER_LABELS = { zed: 'Zed', opencode: 'OpenCode', none: 'Не выбран', pipeline: 'Автопайплайн' };
 
   const STATUS_LABELS = {
     not_started: 'Не начат',
@@ -174,6 +174,7 @@
     calibration: { confirmed: false, lastResult: null, ts: null },
     wizardShown: false,
     runsByRun: {},
+    pipelines: {},
     logsByRun: {},
     detailEntry: null,
     detailId: null,
@@ -409,6 +410,7 @@
     }
 
     const confirmRun = typeof c.confirmRun === 'boolean' ? c.confirmRun : true;
+    const tokenEconomy = typeof c.tokenEconomy === 'boolean' ? c.tokenEconomy : true;
 
     const z = isPlainObject(c.zed) ? c.zed : {};
     const zed = {
@@ -478,6 +480,7 @@
       stageRunner,
       promptFiles,
       confirmRun,
+      tokenEconomy,
       zed,
       opencode,
       jira,
@@ -1220,13 +1223,61 @@
     if (runner) args.runner = runner;
     if (extra && extra.promptText !== undefined) args.promptText = extra.promptText;
     if (extra && extra.newSession !== undefined) args.newSession = extra.newSession;
+    if (extra && extra.auto === true) args.auto = true;
+    if (extra && extra.sessionScope !== undefined) args.sessionScope = extra.sessionScope;
     const res = await callApi('runStart', args);
     if (!res.ok) return { ok: false, error: res.error };
-    mergeRunResponse(res.data, ticketId);
+    const data = isPlainObject(res.data) ? res.data : {};
+    if (data.runner === 'pipeline') {
+      if (data.status === 'failed') {
+        const errObj = {
+          message: data.message || 'Не удалось запустить автопайплайн.',
+          code: data.code || 'pipeline_failed',
+        };
+        state.pipelines[ticketId] = {
+          id: ticketId,
+          running: false,
+          status: 'failed',
+          stage: data.stage || stage || null,
+          message: errObj.message,
+          code: errObj.code,
+          runId: null,
+          finishedAt: new Date().toISOString(),
+        };
+        return { ok: false, error: errObj, data };
+      }
+      if (data.status === 'started') {
+        state.pipelines[ticketId] = {
+          id: ticketId,
+          running: true,
+          status: 'running',
+          stage: data.stage || stage || null,
+          message: data.message || 'Автопайплайн запущен',
+          runId: null,
+          startedAt: new Date().toISOString(),
+        };
+      } else {
+        state.pipelines[ticketId] = {
+          id: ticketId,
+          running: false,
+          status: data.status || 'done',
+          stage: data.stage || stage || null,
+          message: data.message || '',
+          code: data.code || null,
+          runId: null,
+          finishedAt: new Date().toISOString(),
+        };
+      }
+      await refreshActiveRuns();
+      await refreshTickets();
+      scheduleDetailRefresh(120);
+      return { ok: true, data };
+    }
+    mergeRunResponse(data, ticketId);
     await refreshActiveRuns();
     await refreshTickets();
     scheduleDetailRefresh(120);
-    return { ok: true, data: res.data };
+    return { ok: true, data };
   }
 
   async function stopRunById(runId) {
@@ -1242,6 +1293,15 @@
         ok: false,
         finishedAt: new Date().toISOString(),
         error: 'Остановлено пользователем',
+      });
+    }
+    const pipeline = isPlainObject(state.pipelines[runId]) ? state.pipelines[runId] : null;
+    if (pipeline) {
+      state.pipelines[runId] = Object.assign({}, pipeline, {
+        running: false,
+        status: 'stopped',
+        message: 'Остановлено пользователем.',
+        finishedAt: new Date().toISOString(),
       });
     }
     showToast('Запуск остановлен.', 'ok');
@@ -1667,24 +1727,46 @@
 
         const sessionCheck = make('input', { attrs: { type: 'checkbox' } });
         sessionCheck.checked = false;
-        sessionCheck.disabled = currentRunner !== 'opencode';
+        sessionCheck.disabled = true;
         const sessionLabel = make('label', {
           className: 'checkbox-label',
           children: [sessionCheck, make('span', { text: 'Продолжить существующую сессию (OpenCode)' })],
         });
 
+        const scopeCheck = make('input', { attrs: { type: 'checkbox' } });
+        scopeCheck.checked = true;
+        const scopeLabel = make('label', {
+          className: 'checkbox-label',
+          children: [scopeCheck, make('span', { text: 'Одна сессия на задачу (общая для всех этапов)' })],
+        });
+
         const hintEl = make('div', { className: 'hint' });
         function updateHint() {
-          hintEl.textContent = currentRunner === 'opencode'
-            ? 'OpenCode: промт передаётся в CLI через файл; для ревью создаётся новая сессия.'
-            : 'Zed: промт копируется в буфер и вставляется в чат через GUI-автоматизацию; для ревью откроется новая сессия.';
+          if (scopeCheck.checked) {
+            hintEl.textContent = currentRunner === 'opencode'
+              ? 'OpenCode: промт передаётся в CLI через файл; задача идёт в одной сессии.'
+              : 'Zed: промт вставляется в чат через GUI-автоматизацию; задача идёт в одной вкладке.';
+          } else {
+            hintEl.textContent = currentRunner === 'opencode'
+              ? 'OpenCode: промт передаётся в CLI через файл; для ревью создаётся новая сессия.'
+              : 'Zed: промт вставляется в чат через GUI-автоматизацию; для ревью откроется новая сессия.';
+          }
         }
+        function syncSessionControls() {
+          sessionCheck.disabled = currentRunner !== 'opencode' || scopeCheck.checked;
+          if (sessionCheck.disabled) sessionCheck.checked = false;
+        }
+        syncSessionControls();
         updateHint();
+
+        scopeCheck.addEventListener('change', () => {
+          syncSessionControls();
+          updateHint();
+        });
 
         runnerSelect.addEventListener('change', () => {
           currentRunner = runnerSelect.value === 'opencode' ? 'opencode' : 'zed';
-          sessionCheck.disabled = currentRunner !== 'opencode';
-          if (currentRunner !== 'opencode') sessionCheck.checked = false;
+          syncSessionControls();
           updateHint();
         });
 
@@ -1756,7 +1838,11 @@
               runner: currentRunner,
               promptText: area.value,
             };
-            if (currentRunner === 'opencode') runArgs.newSession = !sessionCheck.checked;
+            if (scopeCheck.checked) {
+              runArgs.sessionScope = 'ticket';
+            } else if (currentRunner === 'opencode') {
+              runArgs.newSession = !sessionCheck.checked;
+            }
             const res = await callApi('runStart', runArgs);
             if (!res.ok) {
               const msg = 'Не удалось запустить: ' + errorMessage(res.error);
@@ -1783,6 +1869,7 @@
         body.appendChild(info);
         body.appendChild(field('Агент', runnerSelect));
         body.appendChild(area);
+        body.appendChild(scopeLabel);
         body.appendChild(sessionLabel);
         body.appendChild(hintEl);
         body.appendChild(errorEl);
@@ -1838,6 +1925,37 @@
       schedule('ticketsRefresh', () => {
         refreshTickets().then(() => refreshActiveRuns()).catch((err) => console.error(err));
       }, 150);
+      return;
+    }
+
+    if (type === 'pipeline-status') {
+      const pid = typeof evt.id === 'string' ? evt.id : '';
+      if (!pid) return;
+      const status = typeof evt.status === 'string' ? evt.status : 'running';
+      const running = status === 'running';
+      const prev = isPlainObject(state.pipelines[pid]) ? state.pipelines[pid] : {};
+      state.pipelines[pid] = {
+        id: pid,
+        running,
+        status,
+        stage: evt.stage !== undefined ? evt.stage : (prev.stage || null),
+        steps: typeof evt.steps === 'number' ? evt.steps : 0,
+        attempt: typeof evt.attempt === 'number' ? evt.attempt : 0,
+        message: typeof evt.message === 'string' ? evt.message : '',
+        runId: typeof evt.runId === 'string' && evt.runId ? evt.runId : null,
+        code: typeof evt.code === 'string' ? evt.code : null,
+        startedAt: evt.startedAt || prev.startedAt || new Date().toISOString(),
+        finishedAt: evt.finishedAt || null,
+      };
+      if (status === 'done') showToast(evt.message || 'Пайплайн завершён.', 'ok');
+      else if (status === 'stopped') showToast(evt.message || 'Пайплайн остановлен.', 'ok');
+      else if (status === 'failed') showToast(evt.message || 'Пайплайн завершился с ошибкой.', 'error');
+      schedule('ticketsRefresh', () => {
+        refreshTickets().then(() => refreshActiveRuns()).catch((err) => console.error(err));
+      }, 150);
+      if (state.detailId === pid) {
+        scheduleDetailRefresh(120);
+      }
       return;
     }
 
@@ -2058,6 +2176,13 @@
         typeof ticket.taskDir === 'string' && ticket.taskDir ? ticket.taskDir : '—',
         true
       ));
+      if (typeof ticket.taskDir === 'string' && ticket.taskDir) {
+        summaryEl.appendChild(row(
+          'Отчёт:',
+          'task/' + (ticket.id || id) + '/report.md',
+          true
+        ));
+      }
       summaryEl.appendChild(row(
         'Бриф:',
         typeof ticket.briefFirstLine === 'string' && ticket.briefFirstLine.trim()
@@ -2072,9 +2197,12 @@
       if (!stepperEl || destroyed) return;
       clear(stepperEl);
       const stages = Array.isArray(ticket.stages) ? ticket.stages : [];
+      const pipeline = isPlainObject(state.pipelines[ticket.id]) ? state.pipelines[ticket.id] : null;
       for (const st of stages) {
         if (!isPlainObject(st) || typeof st.id !== 'string') continue;
-        const active = activeRunForTicketStage(ticket.id, st.id);
+        const pipelineHere = Boolean(pipeline && pipeline.running && pipeline.stage === st.id);
+        const active = activeRunForTicketStage(ticket.id, st.id)
+          || (pipelineHere ? { runner: 'pipeline', runId: pipeline.runId || ticket.id, stage: st.id } : null);
         const eff = active ? 'running' : (typeof st.status === 'string' ? st.status : 'not_started');
         const classes = ['stage-item', 'status-' + eff];
         if (st.id === selectedStage) classes.push('stage-selected');
@@ -2142,6 +2270,8 @@
       const runner = manual ? 'none' : resolveRunner(selectedStage);
       const ticketActive = activeRunForTicket(ticket.id);
       const stageActive = activeRunForTicketStage(ticket.id, selectedStage);
+      const pipeline = isPlainObject(state.pipelines[ticket.id]) ? state.pipelines[ticket.id] : null;
+      const pipelineActive = Boolean(pipeline && pipeline.running);
       const stages = Array.isArray(ticket.stages) ? ticket.stages : [];
       const stage = stages.find((item) => isPlainObject(item) && item.id === selectedStage) || null;
       let reason = '';
@@ -2162,7 +2292,7 @@
       } else if (runner === 'none') {
         reason = 'Агент не выбран';
       }
-      return { manual, runner, ticketActive, stageActive, stage, reason };
+      return { manual, runner, ticketActive, stageActive, stage, reason, pipeline, pipelineActive };
     }
 
     function renderActionBar() {
@@ -2191,17 +2321,26 @@
       if (info.reason) {
         actionBarEl.appendChild(make('span', { className: 'action-reason', text: info.reason }));
       }
+      if (info.pipeline && info.pipeline.running) {
+        actionBarEl.appendChild(make('span', {
+          className: 'action-reason',
+          text: 'Автопайплайн: ' + (info.pipeline.message || 'выполняется'),
+        }));
+      }
       actionBarEl.appendChild(make('div', { className: 'spacer' }));
 
       const active = info.stageActive || info.ticketActive;
-      if (active) {
+      if (active || info.pipelineActive) {
         actionBarEl.appendChild(make('button', {
           className: 'btn btn-danger',
           attrs: { type: 'button' },
           text: 'Стоп',
           on: {
             click: () => {
-              stopRunById(active.runId).catch((err) => console.error(err));
+              const targetId = info.pipelineActive
+                ? (info.pipeline.runId || ticket.id)
+                : active.runId;
+              stopRunById(targetId).catch((err) => console.error(err));
             },
           },
         }));
@@ -2236,6 +2375,52 @@
       });
       makeBtn.disabled = Boolean(info.reason) || busyAction;
       actionBarEl.appendChild(makeBtn);
+
+      const briefFilled = Boolean(
+        ticket.artifacts && ticket.artifacts.brief && ticket.artifacts.brief.filled
+      );
+      const currentStage = STAGE_ORDER.includes(ticket.currentStage) ? ticket.currentStage : 'brief';
+      const autoBtn = make('button', {
+        className: 'btn',
+        attrs: { type: 'button' },
+        text: 'Запустить всё',
+        on: {
+          click: () => {
+            runAutoPipeline().catch((err) => console.error(err));
+          },
+        },
+      });
+      autoBtn.disabled = !briefFilled
+        || currentStage === 'brief'
+        || currentStage === 'mr'
+        || info.pipelineActive
+        || Boolean(info.ticketActive)
+        || busyAction;
+      actionBarEl.appendChild(autoBtn);
+    }
+
+    async function runAutoPipeline() {
+      if (busyAction || destroyed) return;
+      busyAction = true;
+      renderActionBar();
+      try {
+        const res = await startRunForTicket(
+          ticket.id,
+          ticket.currentStage || 'plan',
+          undefined,
+          { auto: true }
+        );
+        if (!res.ok) {
+          showToast('Не удалось запустить пайплайн: ' + errorMessage(res.error), 'error');
+        } else {
+          const data = isPlainObject(res.data) ? res.data : {};
+          showToast(data.message || 'Автопайплайн запущен.', 'ok');
+          await refreshDetailData(false);
+        }
+      } finally {
+        busyAction = false;
+        if (!destroyed) renderActionBar();
+      }
     }
 
     async function handleMakeClick(info) {
@@ -3489,6 +3674,15 @@
             draft.confirmRun !== false,
             (checked) => { draft.confirmRun = checked; },
           ));
+          section.appendChild(checkboxField(
+            'Экономия токенов (краткие промты и выжимки)',
+            draft.tokenEconomy !== false,
+            (checked) => { draft.tokenEconomy = checked; },
+          ));
+          section.appendChild(make('div', {
+            className: 'hint',
+            text: 'Экономия токенов сокращает промты, ограничивает длину ответа и подставляет сжатую выжимку артефактов; полные файлы агент открывает только при необходимости. Отключите для максимальной полноты.',
+          }));
           section.appendChild(make('div', {
             className: 'hint',
             text: 'Этапы «Бриф» и «MR» выполняются вручную и агента не запускают.',

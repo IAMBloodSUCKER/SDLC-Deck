@@ -88,7 +88,7 @@ test('config.example.json matches the sanitized default config', () => {
   const raw = read('config.example.json');
   const parsed = JSON.parse(raw);
   assert.deepEqual(sanitizeConfig(parsed), sanitizeConfig(DEFAULT_CONFIG));
-  for (const bad of ['http://', 'https://', 'C:\\Users\\', 'C:/Users/', 'Maksim', 'token', 'password', 'secret']) {
+  for (const bad of ['http://', 'https://', 'C:\\Users\\', 'C:/Users/', 'Maksim', '"token"', 'apiToken', 'password', 'secret']) {
     assert.ok(!raw.toLowerCase().includes(bad.toLowerCase()), `config.example.json should not include ${bad}`);
   }
 });

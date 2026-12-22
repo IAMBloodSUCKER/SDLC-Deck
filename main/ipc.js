@@ -210,6 +210,14 @@ function buildHandlers(core) {
         }
         out.model = a.model;
       }
+      if (a.auto !== undefined && a.auto !== null) {
+        if (typeof a.auto !== 'boolean') throw invalidArgs();
+        out.auto = a.auto;
+      }
+      if (a.sessionScope !== undefined && a.sessionScope !== null) {
+        if (a.sessionScope !== 'ticket' && a.sessionScope !== 'stage') throw invalidArgs();
+        out.sessionScope = a.sessionScope;
+      }
       return core.startRun(out);
     },
 

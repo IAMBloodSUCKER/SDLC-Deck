@@ -15,6 +15,7 @@ const {
   resolvePromptPath,
   hashPrompt,
   buildPrompt,
+  buildDigest,
   writePromptFile,
   tempPromptPath,
 } = require('../main/prompt');
@@ -204,6 +205,56 @@ test('resolvePromptPath direct and nested role file', () => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('buildPrompt economy: shorter inputs, digest and output limits', () => {
+  const { dir, promptsDir, root, tmpDir } = setup();
+  try {
+    const taskDir = path.join(root, 'task', 'T-1');
+    fs.mkdirSync(taskDir, { recursive: true });
+    fs.writeFileSync(path.join(promptsDir, 'final-reviewer.md'), 'Финал для <TICKET>.', 'utf8');
+    fs.writeFileSync(path.join(taskDir, 'plan.md'), '# План\n\n- Шаг 1: добавить файл A\n\nЛишний текст без дела.\n', 'utf8');
+    fs.writeFileSync(path.join(taskDir, 'plan-review.md'), '# Ревью\n\nВердикт: ПЛАН ОК\n', 'utf8');
+    fs.writeFileSync(path.join(taskDir, 'requests.http'), 'GET /health\n', 'utf8');
+
+    const built = buildPrompt({ ticketId: 'T-1', stage: 'final', root, promptsDir, tmpDir, economy: true });
+    assert.equal(built.promptText.includes('Экономия токенов:'), true);
+    assert.equal(built.promptText.includes('Лимит вывода: финальное ревью ≤ 40 строк'), true);
+    assert.equal(built.promptText.includes('- task/T-1/brief.md'), true);
+    assert.equal(built.promptText.includes('- task/T-1/map-diff.md'), true);
+    assert.equal(built.promptText.includes('- task/T-1/plan.md'), false);
+    assert.equal(built.promptText.includes('- task/T-1/plan-review.md'), false);
+    assert.equal(built.promptText.includes('Сжатая выжимка'), true);
+    assert.equal(built.promptText.includes('### plan.md'), true);
+    assert.equal(built.promptText.includes('- # План'), true);
+    assert.equal(built.promptText.includes('- Шаг 1: добавить файл A'), true);
+    assert.equal(built.promptText.includes('- Вердикт: ПЛАН ОК'), true);
+    assert.equal(built.promptText.includes('Лишний текст без дела'), false);
+    assert.equal(built.promptText.endsWith('Финал для T-1.'), true);
+    assert.equal(built.promptText.includes('### jira-log.md (нет файла)'), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildPrompt economy: missing task files do not break prompt', () => {
+  const { dir, promptsDir, root, tmpDir } = setup();
+  try {
+    fs.writeFileSync(path.join(promptsDir, 'sdd-reviewer.md'), 'Ревью кода <TICKET>.', 'utf8');
+    const built = buildPrompt({ ticketId: 'T-2', stage: 'code-review', root, promptsDir, tmpDir, economy: true });
+    assert.equal(built.promptText.includes('### plan-review.md (нет файла)'), true);
+    assert.equal(built.promptText.includes('- task/T-2/brief.md'), true);
+    assert.equal(built.promptText.endsWith('Ревью кода T-2.'), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildDigest returns empty for stages without digest files', () => {
+  const { root } = setup();
+  assert.equal(buildDigest({ ticketId: 'T-1', stage: 'plan', root }), '');
+  assert.equal(buildDigest({ ticketId: 'T-1', stage: 'code', root }), '');
+  assert.equal(buildDigest({ ticketId: 'T-1', stage: 'nope', root }), '');
 });
 
 test('hashPrompt, tempPromptPath, writePromptFile', () => {
